@@ -115,6 +115,7 @@ function installChrome(options: StubOptions = {}): StubHandles {
         set: setSpy,
         remove: async (key: string) => {
           if (key === 'update.pendingReloadVersion') pending = null
+          if (key === 'update.dismissedVersion') dismissed = null
         },
       },
       onChanged: { addListener: noop, removeListener: noop },
@@ -247,6 +248,30 @@ describe('the settings card', () => {
 
     expect(container.textContent).toContain('Version 0.6.8 is waiting for a reload.')
     expect(buttonByText(container, 'Reload extension')).toBeDefined()
+  })
+
+  it('does not offer a release the user dismissed', async () => {
+    installChrome({ state: availableState(), dismissed: '0.6.8' })
+    vi.stubGlobal('showDirectoryPicker', vi.fn())
+    const container = await render(createElement(UpdateSettingsCard))
+
+    // The banner X sets update.dismissedVersion. The dialog refuses to open a
+    // dismissed release, so the card must not render "Update now" for it — it
+    // used to show the button and clicking it read "You are on the latest
+    // version." instead of installing 0.6.8.
+    expect(container.textContent).not.toContain('Version 0.6.8 is ready to install.')
+    expect(buttonByText(container, 'Update now')).toBeUndefined()
+    expect(container.textContent).toContain('Version 0.6.8 was dismissed.')
+  })
+
+  it('lets the user bring a dismissed release back', async () => {
+    installChrome({ state: availableState(), dismissed: '0.6.8' })
+    vi.stubGlobal('showDirectoryPicker', vi.fn())
+    const container = await render(createElement(UpdateSettingsCard))
+
+    await click(buttonByText(container, 'Show again'))
+    expect(container.textContent).toContain('Version 0.6.8 is ready to install.')
+    expect(buttonByText(container, 'Update now')).toBeDefined()
   })
 
   it('says when the running version is current', async () => {

@@ -39,6 +39,11 @@ export async function dismissUpdateVersion(version: string): Promise<void> {
   await chrome.storage.local.set({ [UPDATE_DISMISSED_KEY]: version })
 }
 
+/** Brings a dismissed version back, e.g. from the settings "Show again" action. */
+export async function clearDismissedVersion(): Promise<void> {
+  await chrome.storage.local.remove(UPDATE_DISMISSED_KEY)
+}
+
 export async function markPendingReload(version: string): Promise<void> {
   await chrome.storage.local.set({ [UPDATE_PENDING_KEY]: version })
 }

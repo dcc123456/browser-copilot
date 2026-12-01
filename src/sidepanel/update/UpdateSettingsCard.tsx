@@ -22,7 +22,11 @@ export default function UpdateSettingsCard(): ReactElement {
   const [dialogOpen, setDialogOpen] = useState(false)
 
   const state = snapshot.state
-  const latest = state?.available ? state.latest : null
+  // Only an undismissed, genuinely newer release may be offered here. The
+  // dialog refuses to open a dismissed release, so rendering "Update now" for
+  // one made the click land on "You are on the latest version." instead.
+  const latest = snapshot.availableVersion ? (state?.latest ?? null) : null
+  const dismissedVersion = !latest && state?.available && state.latest ? state.latest.version : null
   const errorText = state?.error ? describeCheckError(t, state.error) : null
   const dateLocale = locale === 'zh-CN' ? 'zh-CN' : 'en-US'
   const checkedAt = state?.checkedAt ? new Date(state.checkedAt).toLocaleString(dateLocale) : null
@@ -39,6 +43,9 @@ export default function UpdateSettingsCard(): ReactElement {
   } else if (errorText) {
     status = t.updateCheckFailed({ detail: errorText })
     statusClass = 'text-err'
+  } else if (dismissedVersion) {
+    status = t.updateSettingsDismissed({ version: dismissedVersion })
+    statusClass = 'text-muted'
   } else if (checkedAt) {
     status = t.updateUpToDate
     statusClass = 'text-muted'
@@ -102,6 +109,14 @@ export default function UpdateSettingsCard(): ReactElement {
               {t.updateOpenRelease}
             </button>
           )
+        ) : dismissedVersion ? (
+          <button
+            className={SECONDARY_BUTTON}
+            onClick={() => void snapshot.undismiss()}
+            type="button"
+          >
+            {t.updateSettingsUndismiss}
+          </button>
         ) : null}
       </div>
       {dialogOpen && <UpdateDialog snapshot={snapshot} onClose={() => setDialogOpen(false)} />}

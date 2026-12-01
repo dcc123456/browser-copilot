@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { sendCommand } from '../../lib/messages'
 import {
   canApplyInPlace,
+  clearDismissedVersion,
   dismissUpdateVersion,
   getInstallType,
   readDismissedVersion,
@@ -47,6 +48,8 @@ export interface UpdateSnapshot {
   canApply: boolean
   checkNow: (force?: boolean) => Promise<void>
   dismiss: (version: string) => Promise<void>
+  /** Clears the banner dismissal so the same version can be offered again. */
+  undismiss: () => Promise<void>
   reloadNow: () => void
 }
 
@@ -161,6 +164,11 @@ export function useUpdateSnapshot(options: { autoCheck?: boolean } = {}): Update
     await dismissUpdateVersion(version).catch(() => undefined)
   }, [])
 
+  const undismiss = useCallback(async () => {
+    setDismissedVersion(null)
+    await clearDismissedVersion().catch(() => undefined)
+  }, [])
+
   const reloadNow = useCallback(() => {
     try {
       chrome.runtime.reload()
@@ -191,6 +199,7 @@ export function useUpdateSnapshot(options: { autoCheck?: boolean } = {}): Update
     canApply: installType !== null && variant !== 'firefox' && canApplyInPlace(installType),
     checkNow,
     dismiss,
+    undismiss,
     reloadNow,
   }
 }

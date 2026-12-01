@@ -1953,6 +1953,9 @@ export interface Messages {
   updateCheckFailed: ({ detail }: { detail: string }) => string
   updateSettingsAvailable: ({ version }: { version: string }) => string
   updateSettingsApply: string
+  /** A release the user dismissed with the banner's X; the card can restore it. */
+  updateSettingsDismissed: ({ version }: { version: string }) => string
+  updateSettingsUndismiss: string
   updateSettingsPending: ({ version }: { version: string }) => string
   updateSettingsReload: string
 }
@@ -3748,6 +3751,8 @@ Keep the whole report dense and within the message size cap.`,
   updateCheckFailed: ({ detail }) => `Update check failed: ${detail}`,
   updateSettingsAvailable: ({ version }) => `Version ${version} is ready to install.`,
   updateSettingsApply: 'Update now',
+  updateSettingsDismissed: ({ version }) => `Version ${version} was dismissed.`,
+  updateSettingsUndismiss: 'Show again',
   updateSettingsPending: ({ version }) => `Version ${version} is waiting for a reload.`,
   updateSettingsReload: 'Reload extension',
 }
@@ -5400,6 +5405,8 @@ const zhCN: Messages = {
   updateCheckFailed: ({ detail }) => `检查更新失败：${detail}`,
   updateSettingsAvailable: ({ version }) => `版本 ${version} 可以安装。`,
   updateSettingsApply: '立即更新',
+  updateSettingsDismissed: ({ version }) => `已忽略版本 ${version}。`,
+  updateSettingsUndismiss: '恢复提示',
   updateSettingsPending: ({ version }) => `版本 ${version} 等待重新加载。`,
   updateSettingsReload: '重新加载扩展',
 }
