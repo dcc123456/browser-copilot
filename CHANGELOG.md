@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.23] - 2026-12-01
+
+### Changed — Updates overwrite the install folder without a backup
+
+The in-place updater no longer copies the files it is about to replace into a
+`browser-copilot-backup-*` folder: it writes the release straight over the
+install folder. Every file aborts as a whole when a write fails, the stable
+entry points and `manifest.json` are written last, and large files go out in
+1MiB slices instead of one huge buffer (the 0.6.22 OCR package failed writing
+its 20MB language model in one call). A failed update therefore normally
+leaves the old build loadable, and the failure dialog now shows the browser
+error plus **Download again** (the current variant's package) and the manual
+replacement hint.
+
+### Fixed — A dismissed release no longer reads as "the latest version"
+
+Dismissing an update with the banner's X hides it from the banner and from the
+install dialog, but the settings card still offered **Update now** for it; the
+click then opened the dialog with no target and said "You are on the latest
+version." while the release existed. The card now uses the same
+undismissed-and-newer check as the rest of the panel, shows "Version X was
+dismissed." and a **Show again** action, and both flows are covered by UI
+tests.
+
+### Fixed — The conversation no longer shows a goal status strip
+
+The chat tab painted a goal summary above the composer as soon as a task
+started. The strip and everything that only served it — the `goal.state` panel
+broadcast, its emitters and the panel-side goal commands — are gone. The goal
+still drives task continuity, resume notes, cost and explicit completion.
+
 ## [0.6.22] - 2026-11-27
 
 ### Changed — Chat tasks run without a round budget
