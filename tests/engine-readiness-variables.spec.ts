@@ -26,6 +26,10 @@ function fillWorkflow(readiness: Record<string, ReadinessRequirement[]>): Workfl
       blockId: 'forms',
       selector: '#title',
       params: { action: 'fill', value: TITLE },
+      // Readiness observation is a per-node opt-in (the "Readiness
+      // observation" switch); these tests pin the gates' variable wiring, so
+      // they opt in. The default-off contract has its own test below.
+      readinessEnabled: true,
       __reliability: { readiness },
     },
   }
@@ -115,6 +119,23 @@ describe('readiness gates see the run variables', () => {
       readinessProbe: occludedProbe,
     })
     expect(confirmed).toEqual([false])
+  })
+
+  it('skips the readiness gates entirely unless the node opted in', async () => {
+    // The observation switch is default-off: a generated-strict node that does
+    // not carry `readinessEnabled: true` must not spend a single probe, even
+    // though its stored `__reliability` contract still describes one.
+    const seen: ReadinessRequirement[] = []
+    const opted = fillWorkflow({ before: [{ state: 'visible' }] })
+    const node = opted.drawflow.nodes[0]
+    if (node) delete (node.data as Record<string, unknown>).readinessEnabled
+    const result = await runWorkflow(opted, {
+      executors: { forms: async () => null },
+      variables: { noteTitle: TITLE },
+      readinessProbe: recordingProbe(seen),
+    })
+    expect(result.outcome).toBe('ok')
+    expect(seen).toEqual([])
   })
 
   it('never lets a token the run never produced reach the page', async () => {

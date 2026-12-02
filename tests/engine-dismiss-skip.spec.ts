@@ -31,6 +31,9 @@ function clickNode(id: string, data: Record<string, unknown>): WorkflowNode {
     data: {
       blockId: 'event-click',
       selector: DRAWER_CLOSE_SELECTOR,
+      // The dismissal skip lives INSIDE the readiness gate, which is a per-node
+      // opt-in (default off) — these tests exercise the gate, so they opt in.
+      readinessEnabled: true,
       __reliability: {
         // `present` holds and `visible` never does: the button is in the DOM,
         // the drawer it belongs to is closed.

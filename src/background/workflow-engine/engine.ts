@@ -1254,7 +1254,13 @@ async function runCore(
         ) {
           conditionBaseline = await captureConditionBaseline(nodeSpec.postconditions)
         }
-        if (reliability && readinessProbe) {
+        // Readiness observation is a per-node OPT-IN (data.readinessEnabled,
+        // surfaced as the "Readiness observation" switch on interaction blocks'
+        // forms). Default OFF: the before/after polling was the fixed cost
+        // users watched as a stutter between steps. The kernel's own element
+        // wait and the driver's pre-action check still guard every op.
+        const observesReadiness = !!readinessProbe && params['readinessEnabled'] === true
+        if (observesReadiness) {
           const before = await prepareNodeExecution({
             node: current,
             blockId,
@@ -1291,9 +1297,9 @@ async function runCore(
         }
         if (unsafe) emitCheckpoint(nodeId, 'ok', 'sideEffectStarted')
         resolver = await runExecutorWithTimeout(executor, params, ctx, blockTimeoutMs)
-        // Generated-strict post-action readiness (value committed, navigation
-        // settled): verified BEFORE the node can count as succeeded.
-        if (reliability && readinessProbe) {
+        // Post-action readiness (value committed, navigation settled): verified
+        // BEFORE the node can count as succeeded — same opt-in as the gate.
+        if (observesReadiness) {
           const after = await verifyPostActionReadiness({
             node: current,
             blockId,

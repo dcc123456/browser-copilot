@@ -11,5 +11,5 @@ import type { EditFormProps } from '../EditForms'
 import InteractionBase from '../shared/InteractionBase'
 
 export default function EditHoverElement({ data, onChange }: EditFormProps) {
-  return <InteractionBase data={data} onChange={onChange} />
+  return <InteractionBase data={data} onChange={onChange} showReadiness />
 }
