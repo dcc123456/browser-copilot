@@ -455,6 +455,7 @@ async function waitForActionable(
       | {
           state?: 'ready' | 'blocked' | 'missing'
           rect?: { x: number; y: number; w: number; h: number }
+          animating?: boolean
         }
       | undefined
     // Probe unsupported (old resident kernel) or the frame unscriptable —
@@ -471,6 +472,12 @@ async function waitForActionable(
       await sleep(120, signal).catch(() => {})
       continue
     }
+    // Ready. The second sample exists to catch a rect still MOVING (an entry
+    // animation mid-flight — a click into it lands in the void). The kernel
+    // reports whether any running animation on the element's own chain touches
+    // geometry; when none does, the rect is not moving and the sample is pure
+    // cost (one extra injection + 120 ms), so go now.
+    if (data.animating !== true) return
     const key = data.rect ? `${data.rect.x},${data.rect.y},${data.rect.w},${data.rect.h}` : null
     if (key !== null && key === prevRect) return // stable across samples → go
     prevRect = key
@@ -569,7 +576,16 @@ export async function execOnActiveTab(
   // element — wait for readiness first (budget-capped, fail-open). Closed-shadow
   // targets are included: their probe is answered over CDP below, so the wait
   // sees the real rendered state instead of the kernel's empty answer.
-  if (typeof tab.id === 'number' && PRECHECK_OPS.has(op.action) && op.target) {
+  // The engine's readiness gate already observed this exact target ready-and-
+  // static milliseconds ago (same locator chain) — re-sampling here is the
+  // redundant half of the per-node cost. Hand-authored graphs never set the
+  // flag, so their only actionability observation stays intact.
+  if (
+    typeof tab.id === 'number' &&
+    PRECHECK_OPS.has(op.action) &&
+    op.target &&
+    !op.skipActionabilityPrecheck
+  ) {
     await waitForActionable(tab.id, op.target, signal, op.resolvePolicy, op.waitFor)
   }
 

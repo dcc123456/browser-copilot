@@ -219,6 +219,16 @@ export interface Op {
    * don't race the element that appears after load.
    */
   waitFor?: number
+  /**
+   * The engine's readiness gate already observed THIS target fully actionable
+   * (state `ready` ∧ no running geometry animation) milliseconds before the op
+   * was dispatched, on the same locator chain the executor uses. The driver's
+   * pre-action sampling answers the same question again with 1–2 injections;
+   * skip it. Set by `runRaw` on generated-strict runs after
+   * `prepareNodeExecution` confirms — never by hand-authored graphs, whose
+   * pre-check stays as the only actionability observation they get.
+   */
+  skipActionabilityPrecheck?: boolean
   /** Character budget for snapshot text. */
   maxChars?: number
   /** Max interactive elements in a snapshot. */

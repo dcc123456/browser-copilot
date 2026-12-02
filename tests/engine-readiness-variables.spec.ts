@@ -84,6 +84,39 @@ describe('readiness gates see the run variables', () => {
     expect(seen.map((requirement) => requirement.value)).toEqual([TITLE])
   })
 
+  it('confirms actionability onto the executor ctx only for a fully-ready round', async () => {
+    // The driver-skip verdict is threaded per attempt: a before-wait that ends
+    // on `fullyReady` observations sets the ctx flag; one that ends satisfied
+    // but NOT fully ready (occluded / animating) must leave it false so the
+    // driver's pre-action sampling stays to wait those out.
+    const confirmed: (boolean | undefined)[] = []
+    const executor = {
+      forms: async (
+        _params: Record<string, unknown>,
+        ctx: { actionabilityConfirmed?: boolean },
+      ) => {
+        confirmed.push(ctx.actionabilityConfirmed)
+        return null
+      },
+    }
+    const readyProbe: ReadinessProbe = async () => ({ satisfied: true, fullyReady: true })
+    await runWorkflow(fillWorkflow({ before: [{ state: 'visible' }] }), {
+      executors: executor,
+      variables: {},
+      readinessProbe: readyProbe,
+    })
+    expect(confirmed).toEqual([true])
+
+    confirmed.length = 0
+    const occludedProbe: ReadinessProbe = async () => ({ satisfied: true, fullyReady: false })
+    await runWorkflow(fillWorkflow({ before: [{ state: 'visible' }] }), {
+      executors: executor,
+      variables: {},
+      readinessProbe: occludedProbe,
+    })
+    expect(confirmed).toEqual([false])
+  })
+
   it('never lets a token the run never produced reach the page', async () => {
     // The readiness resolver leaves an unknown `{{missing}}` as written — and
     // the engine's unresolved-input guard then stops the step. That is the right

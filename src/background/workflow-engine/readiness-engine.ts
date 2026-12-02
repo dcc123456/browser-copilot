@@ -46,6 +46,16 @@ export interface ReadinessCheckResult {
    * the dashboards to classify — and the detail carries the truth.
    */
   hopeless?: boolean
+  /**
+   * Set on a SATISFIED actionability-based check (the `visible` / `enabled`
+   * waits): the element was reported fully READY — visible ∧ enabled ∧
+   * unoccluded — with no running geometry animation on its own chain. When the
+   * before-wait ENDS on such an observation, the driver's pre-action sampling
+   * is redundant for this node and the engine marks the op to skip it (see
+   * `Op.skipActionabilityPrecheck`). A probe that cannot answer (no
+   * actionability data, e.g. a bare `present` count) leaves this undefined.
+   */
+  fullyReady?: boolean
 }
 
 /**
@@ -76,6 +86,15 @@ export interface ReadinessOutcome {
   state?: ReadinessState
   /** The last probe detail, for the failure evidence. */
   detail?: string
+  /**
+   * Set when `ok: true` and the FINAL poll round's actionability observations
+   * all reported `fullyReady`: the element was ready (visible ∧ enabled ∧
+   * unoccluded) and not mid-animation at the moment the wait ended. The engine
+   * threads this onto the executor ctx so the op skips the driver's redundant
+   * pre-action sampling. Absent when the node's before-requirements never
+   * observed actionability (a bare `present` wait) — the pre-check stays.
+   */
+  actionabilityConfirmed?: boolean
 }
 
 export interface ReadinessWaitOptions {
@@ -122,12 +141,20 @@ export async function awaitReadiness(options: ReadinessWaitOptions): Promise<Rea
   let lastDetail: string | undefined
   for (;;) {
     let unsatisfied: ReadinessRequirement | undefined
+    // The round's actionability verdict: true only when EVERY check this round
+    // that observed actionability said fullyReady. Requirements satisfied in an
+    // EARLIER round are already out of `pending`, so this reads the FRESHEST
+    // observation — which is what the driver's skip must be anchored on.
+    let roundFullyReady: boolean | undefined
     for (const [requirement, deadline] of pending) {
       let check: ReadinessCheckResult
       try {
         check = await probe(requirement, nodeSelector, signal, options.nodeTarget)
       } catch (e) {
         check = { satisfied: false, detail: e instanceof Error ? e.message : String(e) }
+      }
+      if (typeof check.fullyReady === 'boolean') {
+        roundFullyReady = check.fullyReady === true && roundFullyReady !== false
       }
       if (check.satisfied) {
         pending.delete(requirement)
@@ -143,7 +170,12 @@ export async function awaitReadiness(options: ReadinessWaitOptions): Promise<Rea
         break
       }
     }
-    if (pending.size === 0) return { ok: true, waitedMs: Date.now() - startedAt }
+    if (pending.size === 0)
+      return {
+        ok: true,
+        waitedMs: Date.now() - startedAt,
+        ...(roundFullyReady === true ? { actionabilityConfirmed: true } : {}),
+      }
     if (unsatisfied) {
       return {
         ok: false,

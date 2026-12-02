@@ -1749,6 +1749,46 @@ export function runOp(op: Op): OpResult {
     return top
   }
 
+  /**
+   * Is a RUNNING animation on the element or one of its ancestors still able
+   * to move the element's rect? An entry transition mid-flight is exactly the
+   * case the driver's two-sample stability check exists to wait out; when
+   * nothing on the chain animates geometry, that check is pure cost (one extra
+   * injection + 120 ms). The walk covers the element's OWN chain only: the
+   * kernel's click dispatches the event ON the element, so a sibling's layout
+   * shift cannot make the event miss its target — and an unrelated subtree's
+   * infinite spinner must not veto the fast path forever.
+   */
+  function animatesGeometry(element: Element): boolean {
+    const GEOMETRY =
+      /^(transform|translate|scale|rotate|width|height|inline-size|block-size|top|left|right|bottom|inset|margin|padding|position|flex|gap|font-size|line-height|zoom|grid-template)/
+    let node: Element | null = element
+    for (let hops = 0; node && hops <= 8; hops += 1) {
+      const animations = typeof node.getAnimations === 'function' ? node.getAnimations() : []
+      for (let i = 0; i < animations.length; i += 1) {
+        const animation = animations[i]
+        if (!animation || animation.playState !== 'running') continue
+        // Duck-typed KeyframeEffect: the isolated world has the global, but a
+        // non-keyframe effect (nothing the kernel animates today) must not
+        // throw the probe.
+        const effect = animation.effect as { getKeyframes?: () => Array<{ property?: string }> }
+        if (!effect || typeof effect.getKeyframes !== 'function') continue
+        let frames: Array<{ property?: string }>
+        try {
+          frames = effect.getKeyframes()
+        } catch {
+          continue
+        }
+        for (let j = 0; j < frames.length; j += 1) {
+          const property = frames[j]?.property
+          if (property && GEOMETRY.test(property)) return true
+        }
+      }
+      node = node.parentElement
+    }
+    return false
+  }
+
   // --- Snapshot --------------------------------------------------------------
 
   /**
@@ -2246,6 +2286,10 @@ export function runOp(op: Op): OpResult {
           // of ending. The waiter needs that distinction from a merely
           // not-yet-rendered element; see the `hopeless` readiness result.
           fileInput: element instanceof HTMLInputElement && element.type === 'file',
+          // A running geometry animation on the element's own chain: the
+          // driver may skip its stability sampling when this is false and the
+          // state is `ready` (see `animatesGeometry`).
+          animating: animatesGeometry(element),
           rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
         },
       }

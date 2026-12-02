@@ -422,7 +422,14 @@ export function createDriverReadinessProbe(
           scope,
         ).catch(() => undefined)
         const data = result?.data as
-          { state?: string; visible?: boolean; enabled?: boolean; fileInput?: boolean } | undefined
+          | {
+              state?: string
+              visible?: boolean
+              enabled?: boolean
+              fileInput?: boolean
+              animating?: boolean
+            }
+          | undefined
         if (!data?.state) return { satisfied: false, detail: '元素尚未出现' }
         if (data.state === 'missing') return { satisfied: false, detail: '元素尚未出现' }
         // `state: 'ready'` is visible ∧ enabled ∧ unoccluded — using it for a
@@ -430,8 +437,13 @@ export function createDriverReadinessProbe(
         // over a button, extremely common) time out a wait that had nothing to
         // do with occlusion. Read the fact that was actually asked for.
         const wanted = requirement.state === 'enabled' ? data.enabled : data.visible
-        if (wanted === true) return { satisfied: true }
-        if (wanted === undefined) return { satisfied: data.state === 'ready' }
+        // The driver-skip verdict: `ready` already covers occlusion, and
+        // `animating: false` says no running animation on the element's own
+        // chain is still moving its rect. Both hold → the driver's pre-action
+        // sampling would re-observe the same facts with 1–2 more injections.
+        const fullyReady = data.state === 'ready' && data.animating !== true
+        if (wanted === true) return { satisfied: true, fullyReady }
+        if (wanted === undefined) return { satisfied: data.state === 'ready', fullyReady }
         // A click aimed at a file input waits on a condition that will never
         // hold: pages hide `input[type=file]` behind a styled drop zone on
         // purpose, and the kernel cannot see a future where it renders. Round 51

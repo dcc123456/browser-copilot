@@ -123,6 +123,70 @@ describe('awaitReadiness', () => {
     controller.abort()
     await expect(wait).rejects.toThrow()
   })
+
+  it('confirms actionability when the final round saw every target ready-and-static', async () => {
+    const outcome = await awaitReadiness({
+      requirements: [{ state: 'visible' }, { state: 'enabled' }],
+      nodeSelector: '#a',
+      signal,
+      probe: async () => ({ satisfied: true, fullyReady: true }),
+      sleep: instantSleep,
+    })
+    expect(outcome.ok).toBe(true)
+    expect(outcome.actionabilityConfirmed).toBe(true)
+  })
+
+  it('does NOT confirm when a satisfied check was not fully ready (occluded / animating)', async () => {
+    // `visible` can be satisfied while the element is occluded or mid-entry:
+    // the driver's pre-check must stay to wait those out.
+    const outcome = await awaitReadiness({
+      requirements: [{ state: 'visible' }, { state: 'enabled' }],
+      nodeSelector: '#a',
+      signal,
+      probe: async (r) =>
+        r.state === 'visible'
+          ? { satisfied: true, fullyReady: false }
+          : { satisfied: true, fullyReady: true },
+      sleep: instantSleep,
+    })
+    expect(outcome.ok).toBe(true)
+    expect(outcome.actionabilityConfirmed).toBeUndefined()
+  })
+
+  it('does NOT confirm when the node never observed actionability (bare present wait)', async () => {
+    const outcome = await awaitReadiness({
+      requirements: [{ state: 'present' }],
+      nodeSelector: '#a',
+      signal,
+      probe: async () => ({ satisfied: true }),
+      sleep: instantSleep,
+    })
+    expect(outcome.ok).toBe(true)
+    expect(outcome.actionabilityConfirmed).toBeUndefined()
+  })
+
+  it('confirms from the FRESHEST round when a requirement only lands later', async () => {
+    // Round 1: visible lands fullyReady, enabled not yet. Round 2: only the
+    // still-pending enabled is probed — and it lands ready-and-static. The
+    // confirmation rides on that final observation, not on round 1's.
+    let calls = 0
+    const outcome = await awaitReadiness({
+      requirements: [{ state: 'visible' }, { state: 'enabled' }],
+      nodeSelector: '#a',
+      signal,
+      probe: async (r) => {
+        calls += 1
+        if (r.state === 'visible') return { satisfied: true, fullyReady: true }
+        // enabled: not ready in round 1, fully ready in round 2.
+        return calls <= 2
+          ? { satisfied: false, detail: 'x', fullyReady: false }
+          : { satisfied: true, fullyReady: true }
+      },
+      sleep: instantSleep,
+    })
+    expect(outcome.ok).toBe(true)
+    expect(outcome.actionabilityConfirmed).toBe(true)
+  })
 })
 
 describe('effectiveReadinessSpec', () => {

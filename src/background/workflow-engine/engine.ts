@@ -1282,6 +1282,12 @@ async function runCore(
             }
             throw new Error(`READINESS_TIMEOUT(${before.state}): ${before.detail ?? '页面未就绪'}`)
           }
+          // The gate's FINAL round observed the target ready-and-static: the
+          // driver's pre-action sampling is the same question re-asked. Set per
+          // attempt — a retry re-observes, it does not assume the page held.
+          ctx.actionabilityConfirmed = before.actionabilityConfirmed === true
+        } else {
+          ctx.actionabilityConfirmed = false
         }
         if (unsafe) emitCheckpoint(nodeId, 'ok', 'sideEffectStarted')
         resolver = await runExecutorWithTimeout(executor, params, ctx, blockTimeoutMs)

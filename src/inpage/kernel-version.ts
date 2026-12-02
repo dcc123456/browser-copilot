@@ -22,8 +22,12 @@
  * 7: `progress_signature` (result-based progress digest) joined the vocabulary.
  *    A build-6 kernel has no branch for it, and the no-progress detector would
  *    read "unknown action" as an unreadable page on every round.
+ * 8: the `actionability` probe reports `animating` (a running geometry
+ *    animation on the element's own chain). A build-7 kernel answers without
+ *    the field, and the driver would read "no animation" for an element that
+ *    is mid-transition — the stability sampling exists precisely for that.
  *
  * @module inpage/kernel-version
  */
 
-export const KERNEL_VERSION = 7
+export const KERNEL_VERSION = 8

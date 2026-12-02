@@ -255,6 +255,14 @@ export interface WorkflowExecCtx {
     minScore: number
     minMargin: number
   }
+  /**
+   * The engine's readiness gate confirmed this node's target fully actionable
+   * on the FINAL poll round (ready ∧ not animating, same locator chain the
+   * executor uses). `runRaw` transfers it onto the op so the driver skips its
+   * redundant pre-action sampling. Reset per attempt by the engine — a retry
+   * re-observes, it does not assume.
+   */
+  actionabilityConfirmed?: boolean
 }
 
 /**
@@ -450,7 +458,15 @@ async function execOnRunTab(payload: Op, ctx: WorkflowExecCtx): Promise<OpResult
 async function runRaw(op: Op, ctx: WorkflowExecCtx): Promise<string | null> {
   assertActive(ctx)
   const policy = resolvePolicyOf(ctx)
-  const result = await execOnRunTab(policy ? { ...op, resolvePolicy: policy } : op, ctx)
+  let payload: Op = policy ? { ...op, resolvePolicy: policy } : op
+  // The readiness gate already observed THIS target ready-and-static on the
+  // same locator chain; the driver's pre-action sampling would re-observe it
+  // with 1–2 more injections. Only element ops carry a target to have been
+  // confirmed about, so the flag rides on those alone.
+  if (ctx.actionabilityConfirmed === true && payload.target) {
+    payload = { ...payload, skipActionabilityPrecheck: true }
+  }
+  const result = await execOnRunTab(payload, ctx)
   // Remember what the page REALLY acted on: the spec that won, whether a
   // fallback won, how many elements the target matched, and how far down the
   // degradation ladder the kernel had to fall. Recorded both on success and on
