@@ -155,6 +155,13 @@ export type ActionName =
   | 'page_signature'
   | 'progress_signature'
   | 'actionability'
+  /**
+   * One injection answering the whole element before-wait: the match COUNT
+   * (lenient, like `element_exists`) plus the actionability facts (like
+   * `actionability`). The readiness gate used to spend three sequential
+   * injections on present + visible + enabled for the same target.
+   */
+  | 'readiness_probe'
   | 'upload_files'
   | 'drop_files'
   | 'exec_js'

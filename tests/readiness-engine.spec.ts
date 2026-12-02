@@ -5,13 +5,14 @@
  * unmet state, and derives the effective spec from the node contract or the
  * block default.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   awaitReadiness,
   effectiveReadinessSpec,
   prepareNodeExecution,
   verifyPostActionReadiness,
   type ReadinessCheckResult,
+  type ReadinessProbe,
 } from '../src/background/workflow-engine/readiness-engine'
 import type { ReadinessRequirement } from '../src/lib/workflow/readiness'
 import { valueCommittedMatches } from '../src/lib/workflow/readiness'
@@ -163,6 +164,54 @@ describe('awaitReadiness', () => {
     })
     expect(outcome.ok).toBe(true)
     expect(outcome.actionabilityConfirmed).toBeUndefined()
+  })
+
+  it('uses the batch round once per poll when the probe offers one', async () => {
+    const round = vi.fn(async (reqs: readonly unknown[]) =>
+      reqs.map(() => ({ satisfied: true, fullyReady: true })),
+    )
+    const probe: ReadinessProbe = Object.assign(
+      async () => ({ satisfied: true }) as ReadinessCheckResult,
+      { round },
+    )
+    const outcome = await awaitReadiness({
+      requirements: [{ state: 'present' }, { state: 'visible' }, { state: 'enabled' }],
+      nodeSelector: '#a',
+      signal,
+      probe,
+      sleep: instantSleep,
+    })
+    expect(outcome.ok).toBe(true)
+    expect(outcome.actionabilityConfirmed).toBe(true)
+    // The whole triple in ONE round pass — not three sequential probes.
+    expect(round).toHaveBeenCalledTimes(1)
+    expect(round.mock.calls[0]?.[0]).toHaveLength(3)
+  })
+
+  it('a throwing round fails the round, not the wait', async () => {
+    let calls = 0
+    const probe: ReadinessProbe = Object.assign(
+      async () => ({ satisfied: true }) as ReadinessCheckResult,
+      {
+        round: async (reqs: readonly unknown[]) => {
+          calls += 1
+          if (calls === 1) throw new Error('injection failed')
+          return reqs.map(() => ({ satisfied: true }))
+        },
+      },
+    )
+    const outcome = await awaitReadiness({
+      requirements: [{ state: 'visible' }],
+      nodeSelector: '#a',
+      signal,
+      probe,
+      sleep: instantSleep,
+      timeoutMs: 5000,
+    })
+    // Round 1's throw reads as "not satisfied"; the next round lands. The wait
+    // window still decides — a transient probe failure must not abort it.
+    expect(outcome.ok).toBe(true)
+    expect(calls).toBe(2)
   })
 
   it('confirms from the FRESHEST round when a requirement only lands later', async () => {

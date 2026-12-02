@@ -68,12 +68,28 @@ export interface ReadinessCheckResult {
  * observing a different element than the action will act on — or, for a node
  * located by text/role with an empty `selector`, nothing at all.
  */
-export type ReadinessProbe = (
-  requirement: ReadinessRequirement,
-  nodeSelector: string,
-  signal: AbortSignal,
-  nodeTarget?: Target,
-) => Promise<ReadinessCheckResult>
+export interface ReadinessProbe {
+  (
+    requirement: ReadinessRequirement,
+    nodeSelector: string,
+    signal: AbortSignal,
+    nodeTarget?: Target,
+  ): Promise<ReadinessCheckResult>
+  /**
+   * Optional batch path: answer a WHOLE round's pending requirements in one
+   * observation pass, results aligned to the input order. The element
+   * before-wait (present ∧ visible ∧ enabled on one target) is three questions
+   * the page can answer in a single injection; without this path the gate
+   * pays one round trip per question per poll round. Implementations that
+   * cannot batch a requirement fall back to the single-probe call for it.
+   */
+  round?: (
+    requirements: readonly ReadinessRequirement[],
+    nodeSelector: string,
+    signal: AbortSignal,
+    nodeTarget?: Target,
+  ) => Promise<ReadinessCheckResult[]>
+}
 
 /** The outcome of a readiness wait. */
 export interface ReadinessOutcome {
@@ -146,13 +162,39 @@ export async function awaitReadiness(options: ReadinessWaitOptions): Promise<Rea
     // EARLIER round are already out of `pending`, so this reads the FRESHEST
     // observation — which is what the driver's skip must be anchored on.
     let roundFullyReady: boolean | undefined
-    for (const [requirement, deadline] of pending) {
-      let check: ReadinessCheckResult
+    // One observation pass per round. A batching probe answers every pending
+    // requirement from the same look at the page (one injection for the common
+    // present+visible+enabled triple); otherwise each requirement is probed
+    // separately, as before.
+    const entries = [...pending.entries()]
+    let checks: ReadinessCheckResult[]
+    if (probe.round) {
       try {
-        check = await probe(requirement, nodeSelector, signal, options.nodeTarget)
+        checks = await probe.round(
+          entries.map(([requirement]) => requirement),
+          nodeSelector,
+          signal,
+          options.nodeTarget,
+        )
       } catch (e) {
-        check = { satisfied: false, detail: e instanceof Error ? e.message : String(e) }
+        const detail = e instanceof Error ? e.message : String(e)
+        checks = entries.map(() => ({ satisfied: false, detail }))
       }
+    } else {
+      checks = []
+      for (const [requirement] of entries) {
+        try {
+          checks.push(await probe(requirement, nodeSelector, signal, options.nodeTarget))
+        } catch (e) {
+          checks.push({ satisfied: false, detail: e instanceof Error ? e.message : String(e) })
+        }
+      }
+    }
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]
+      if (!entry) continue
+      const [requirement, deadline] = entry
+      const check = checks[i] ?? { satisfied: false, detail: '探测未返回结果' }
       if (typeof check.fullyReady === 'boolean') {
         roundFullyReady = check.fullyReady === true && roundFullyReady !== false
       }

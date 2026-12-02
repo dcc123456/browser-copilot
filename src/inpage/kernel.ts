@@ -2295,6 +2295,40 @@ export function runOp(op: Op): OpResult {
       }
     }
 
+    if (op.action === 'readiness_probe') {
+      // One injection for the whole element before-wait: the match COUNT
+      // (counted directly, never through `resolve`, so a strict ambiguity
+      // refusal cannot read as "absent" — see `element_exists`) plus the
+      // actionability facts. The gate asks present + visible + enabled of the
+      // same target every node; three sequential injections for one look was
+      // the fixed cost the user watches as a stutter between form fields.
+      const count = op.target ? countTargetMatches(op.target) : 0
+      const resolution = op.target ? resolve(op.target) : undefined
+      if (!resolution || 'refusal' in resolution || count === 0) {
+        return { ...base(), ok: true, found: false, data: { count, state: 'missing' } }
+      }
+      const element = resolution.element
+      const rect = element.getBoundingClientRect()
+      const visible = isVisible(element) && rect.width > 0 && rect.height > 0
+      const enabled = !isDisabled(element)
+      const occluded = occludedBy(element) != null
+      return {
+        ...base(),
+        ok: true,
+        found: count > 0,
+        data: {
+          count,
+          state: visible && enabled && !occluded ? 'ready' : 'blocked',
+          visible,
+          enabled,
+          occluded,
+          fileInput: element instanceof HTMLInputElement && element.type === 'file',
+          animating: animatesGeometry(element),
+          rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
+        },
+      }
+    }
+
     if (op.action === 'capture') {
       // Returns a Promise; chrome.scripting.executeScript awaits it. The driver
       // reads `injection.result` after resolution, which is an OpResult.

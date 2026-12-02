@@ -56,7 +56,7 @@ import { unanchoredElementStart } from '../../lib/workflow/runnability'
 import { runWorkflow } from './engine'
 import type { AiTakeoverHook, LoopProgressStore } from './engine'
 import { DEFAULT_WAIT_MS, applyDefaultWaits } from './debug-session'
-import type { ReadinessProbe } from './readiness-engine'
+import type { ReadinessCheckResult, ReadinessProbe } from './readiness-engine'
 import { targetSpecsFromSemantic } from '../../lib/workflow/element-fingerprint'
 import type { Target, TargetSpec } from '../../lib/ops'
 import {
@@ -393,76 +393,78 @@ export function createDriverReadinessProbe(
   }
   // The wait's own signal is ignored on purpose: the driver calls keep the
   // run-level signal this probe was built with.
-  return async (requirement, nodeSelector, _signal, nodeTarget) => {
+  //
+  // The element triple — present ∧ visible ∧ enabled — is ONE question ("can
+  // this node act on its target now?") asked three times. `readiness_probe`
+  // answers all of it from a single observation; `round` batches a whole poll
+  // round's triple into one injection per distinct target.
+  const BATCHABLE = new Set(['present', 'visible', 'enabled'])
+  type ProbeFacts =
+    | {
+        count?: number
+        state?: string
+        visible?: boolean
+        enabled?: boolean
+        fileInput?: boolean
+        animating?: boolean
+      }
+    | undefined
+  /** Map one `readiness_probe` observation onto the requirement it answers. */
+  const mapFacts = (
+    requirement: import('../../lib/workflow/readiness').ReadinessRequirement,
+    data: ProbeFacts,
+  ): ReadinessCheckResult => {
+    const count = typeof data?.count === 'number' ? data.count : 0
+    if (requirement.state === 'present') {
+      return count > 0 ? { satisfied: true } : { satisfied: false, detail: '元素尚未出现' }
+    }
+    if (!data?.state || data.state === 'missing') {
+      return { satisfied: false, detail: '元素尚未出现' }
+    }
+    // `state: 'ready'` is visible ∧ enabled ∧ unoccluded — using it for a
+    // `visible` wait made an occluded-but-rendered element (a sticky header
+    // over a button, extremely common) time out a wait that had nothing to
+    // do with occlusion. Read the fact that was actually asked for.
+    const wanted = requirement.state === 'enabled' ? data.enabled : data.visible
+    // The driver-skip verdict: `ready` already covers occlusion, and
+    // `animating: false` says no running animation on the element's own chain
+    // is still moving its rect. Both hold → the driver's pre-action sampling
+    // would re-observe the same facts with 1–2 more injections.
+    const fullyReady = data.state === 'ready' && data.animating !== true
+    if (wanted === true) return { satisfied: true, fullyReady }
+    if (wanted === undefined) return { satisfied: data.state === 'ready', fullyReady }
+    // A click aimed at a file input waits on a condition that will never
+    // hold: pages hide `input[type=file]` behind a styled drop zone on
+    // purpose, and the kernel cannot see a future where it renders. Round 51
+    // burned its whole 180 s window and six repair attempts on exactly that
+    // wait. Say so at once, and say what the step should have been.
+    if (requirement.state === 'visible' && data.fileInput === true) {
+      return {
+        satisfied: false,
+        hopeless: true,
+        detail:
+          '点击目标是一个隐藏的 input[type=file]（文件选择控件），它永远不会变为可见，等待它没有意义。' +
+          '该步骤应改用 Upload file（上传文件）块，把文件直接注入这个 input，而不是点击它。',
+      }
+    }
+    return {
+      satisfied: false,
+      detail: requirement.state === 'enabled' ? '元素暂不可用' : '元素尚未可见',
+    }
+  }
+  const probe: ReadinessProbe = async (requirement, nodeSelector, _signal, nodeTarget) => {
+    if (BATCHABLE.has(requirement.state)) {
+      const target = targetFor(requirement, nodeSelector, nodeTarget)
+      if (!target) return { satisfied: false, detail: '没有可探测的定位' }
+      const result = await execOnActiveTab(
+        { action: 'readiness_probe', target },
+        signal,
+        undefined,
+        scope,
+      ).catch(() => undefined)
+      return mapFacts(requirement, result?.data as ProbeFacts)
+    }
     switch (requirement.state) {
-      case 'present': {
-        const target = targetFor(requirement, nodeSelector, nodeTarget)
-        if (!target) return { satisfied: false, detail: '没有可探测的定位' }
-        // The kernel counts a target's matches directly; it must NOT be routed
-        // through `resolve`, or a strict ambiguity refusal would read as
-        // "element absent" and this wait could never be satisfied.
-        const result = await execOnActiveTab(
-          { action: 'element_exists', target },
-          signal,
-          undefined,
-          scope,
-        ).catch(() => undefined)
-        const found =
-          (typeof result?.data === 'number' && result.data > 0) || result?.found === true
-        return found ? { satisfied: true } : { satisfied: false, detail: '元素尚未出现' }
-      }
-      case 'visible':
-      case 'enabled': {
-        const target = targetFor(requirement, nodeSelector, nodeTarget)
-        if (!target) return { satisfied: false, detail: '没有可探测的定位' }
-        const result = await execOnActiveTab(
-          { action: 'actionability', target },
-          signal,
-          undefined,
-          scope,
-        ).catch(() => undefined)
-        const data = result?.data as
-          | {
-              state?: string
-              visible?: boolean
-              enabled?: boolean
-              fileInput?: boolean
-              animating?: boolean
-            }
-          | undefined
-        if (!data?.state) return { satisfied: false, detail: '元素尚未出现' }
-        if (data.state === 'missing') return { satisfied: false, detail: '元素尚未出现' }
-        // `state: 'ready'` is visible ∧ enabled ∧ unoccluded — using it for a
-        // `visible` wait made an occluded-but-rendered element (a sticky header
-        // over a button, extremely common) time out a wait that had nothing to
-        // do with occlusion. Read the fact that was actually asked for.
-        const wanted = requirement.state === 'enabled' ? data.enabled : data.visible
-        // The driver-skip verdict: `ready` already covers occlusion, and
-        // `animating: false` says no running animation on the element's own
-        // chain is still moving its rect. Both hold → the driver's pre-action
-        // sampling would re-observe the same facts with 1–2 more injections.
-        const fullyReady = data.state === 'ready' && data.animating !== true
-        if (wanted === true) return { satisfied: true, fullyReady }
-        if (wanted === undefined) return { satisfied: data.state === 'ready', fullyReady }
-        // A click aimed at a file input waits on a condition that will never
-        // hold: pages hide `input[type=file]` behind a styled drop zone on
-        // purpose, and the kernel cannot see a future where it renders. Round 51
-        // burned its whole 180 s window and six repair attempts on exactly that
-        // wait. Say so at once, and say what the step should have been.
-        if (requirement.state === 'visible' && data.fileInput === true) {
-          return {
-            satisfied: false,
-            hopeless: true,
-            detail:
-              '点击目标是一个隐藏的 input[type=file]（文件选择控件），它永远不会变为可见，等待它没有意义。' +
-              '该步骤应改用 Upload file（上传文件）块，把文件直接注入这个 input，而不是点击它。',
-          }
-        }
-        return {
-          satisfied: false,
-          detail: requirement.state === 'enabled' ? '元素暂不可用' : '元素尚未可见',
-        }
-      }
       case 'navigation-settled': {
         // The tab the automation is bound to must have finished loading.
         try {
@@ -551,6 +553,46 @@ export function createDriverReadinessProbe(
         return { satisfied: true, detail: '数据就绪无法观测，已跳过' }
     }
   }
+  // One injection per distinct target for the element triple; anything else
+  // falls through to the single-probe path. Requirements keep their input
+  // order in the returned array.
+  probe.round = async (requirements, nodeSelector, _signal, nodeTarget) => {
+    const results: (ReadinessCheckResult | undefined)[] = requirements.map(() => undefined)
+    const groups = new Map<string, { target: Target; indexes: number[] }>()
+    requirements.forEach((requirement, index) => {
+      if (!BATCHABLE.has(requirement.state)) return
+      const target = targetFor(requirement, nodeSelector, nodeTarget)
+      if (!target) {
+        results[index] = { satisfied: false, detail: '没有可探测的定位' }
+        return
+      }
+      const key = JSON.stringify(target)
+      const group = groups.get(key)
+      if (group) group.indexes.push(index)
+      else groups.set(key, { target, indexes: [index] })
+    })
+    for (const { target, indexes } of groups.values()) {
+      const result = await execOnActiveTab(
+        { action: 'readiness_probe', target },
+        signal,
+        undefined,
+        scope,
+      ).catch(() => undefined)
+      const data = result?.data as ProbeFacts
+      for (const index of indexes) {
+        const requirement = requirements[index]
+        if (requirement) results[index] = mapFacts(requirement, data)
+      }
+    }
+    for (let i = 0; i < requirements.length; i += 1) {
+      if (results[i]) continue
+      const requirement = requirements[i]
+      if (!requirement) continue
+      results[i] = await probe(requirement, nodeSelector, _signal, nodeTarget)
+    }
+    return results.map((r) => r ?? { satisfied: false, detail: '探测未返回结果' })
+  }
+  return probe
 }
 
 export async function executeWorkflow(

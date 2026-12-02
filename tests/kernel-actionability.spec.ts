@@ -104,3 +104,46 @@ describe('kernel actionability animating field', () => {
     expect(data!.animating).toBe(false)
   })
 })
+
+describe('kernel readiness_probe op', () => {
+  function batch(selector: string): Record<string, unknown> | undefined {
+    const result = runOp({
+      action: 'readiness_probe',
+      target: cssTarget(selector),
+    } as Op)
+    return result.data as Record<string, unknown> | undefined
+  }
+
+  it('answers count + actionability facts in one shot', () => {
+    const data = batch('#btn')
+    expect(data).toBeTruthy()
+    expect(data!.count).toBe(1)
+    expect(typeof data!.state).toBe('string')
+    expect(typeof data!.visible).toBe('boolean')
+    expect(typeof data!.enabled).toBe('boolean')
+    expect(typeof data!.animating).toBe('boolean')
+  })
+
+  it('reports count 0 + missing for an absent element', () => {
+    const data = batch('#nope')
+    expect(data!.count).toBe(0)
+    expect(data!.state).toBe('missing')
+  })
+
+  it('counts matches WITHOUT resolving: a multi-match target still answers', () => {
+    dom.window.document.body.insertAdjacentHTML(
+      'beforeend',
+      '<button class="dup">a</button><button class="dup">b</button>',
+    )
+    const data = batch('.dup')
+    // The count is the lenient question ("is it there"); a strict resolve
+    // refusal must never read as "absent" — see element_exists.
+    expect(data!.count).toBe(2)
+  })
+
+  it('animating rides through the batch path too', () => {
+    animate(dom.window.document.getElementById('btn')!, 'height')
+    const data = batch('#btn')
+    expect(data!.animating).toBe(true)
+  })
+})
