@@ -1016,9 +1016,6 @@ const BLOCK_FORM_STRINGS = {
     'Select multiple elements': '选择多个元素',
     'Mark the element on execution': '执行时标记元素',
     'Wait for selector': '等待选择器',
-    'Readiness observation': '就绪观测',
-    'Poll the element before and after this step (extra page probes — slower, but catches not-ready elements and values that never committed)':
-      '在执行该步骤前后轮询元素状态（额外的页面探测——更慢，但能捕获未就绪的元素和未提交的值）',
     'Timeout (ms)': '超时（毫秒）',
     'Selector timeout (ms)': '选择器超时（毫秒）',
     'Timeout (milliseconds)': '超时（毫秒）',

@@ -41,7 +41,7 @@ export default function EditForms({ data, onChange }: EditFormProps) {
   const selectOptionBy = str(data, 'selectOptionBy') || 'value'
 
   return (
-    <InteractionBase data={data} onChange={onChange} showReadiness>
+    <InteractionBase data={data} onChange={onChange}>
       <hr />
 
       <Checkbox

@@ -27,13 +27,6 @@ export interface InteractionBaseProps {
   hideMarkEl?: boolean
   hideDescription?: boolean
   /**
-   * Offer the "Readiness observation" switch (data.readinessEnabled, default
-   * off). Only blocks whose step the readiness gate can actually observe —
-   * click / hover / forms — pass this; read-only blocks (get-text, download)
-   * have no observation to switch on and must not show it.
-   */
-  showReadiness?: boolean
-  /**
    * The selector means EVERY match (loop blocks) even though the generic
    * `multiple` option is hidden: the picker must keep the broad selector
    * instead of pinning one match.
@@ -93,7 +86,6 @@ export default function InteractionBase({
   hideMultiple,
   hideMarkEl,
   hideDescription,
-  showReadiness = false,
   pickAllMatches = false,
 }: InteractionBaseProps) {
   const findBy = str(data, 'findBy') || 'cssSelector'
@@ -157,14 +149,6 @@ export default function InteractionBase({
                     onChange={(n) => onChange({ waitSelectorTimeout: n })}
                   />
                 </Field>
-              )}
-              {showReadiness && (
-                <Checkbox
-                  checked={bool(data, 'readinessEnabled')}
-                  onChange={(v) => onChange({ readinessEnabled: v })}
-                  label="Readiness observation"
-                  title="Poll the element before and after this step (extra page probes — slower, but catches not-ready elements and values that never committed)"
-                />
               )}
             </div>
           </Expand>
