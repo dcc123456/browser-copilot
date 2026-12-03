@@ -113,6 +113,11 @@ describe('execOnActiveTab actionability pre-check', () => {
           { result: { ok: true, found: false, isTopFrame: true, data: { state: 'missing' } } },
         ]
       }
+      if (op?.action === 'element_exists') {
+        // Host-frame discovery also sees the element absent — it must not
+        // re-spend the budget either (the kernel's own wait is the chance).
+        return [{ result: { ok: true, found: false, isTopFrame: true, data: 0 } }]
+      }
       return [{ result: { ok: true, found: true, isTopFrame: true } }]
     })
     const pending = execOnActiveTab(

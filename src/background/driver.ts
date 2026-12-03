@@ -520,6 +520,90 @@ function runOpViaKernel(op: Op, kernelVersion: number): OpResult | undefined {
  * @throws {DriverError} when there is no usable tab or injection fails for a
  *   reason other than an expected navigation.
  */
+export /**
+ * Which frame(s) of `tabId` currently host `op.target`? ONE no-wait
+ * `element_exists` pass answers every frame immediately; frames whose kernel
+ * is not resident yet are primed with the same probe so their answer is
+ * trustworthy.
+ *
+ * Why this exists: the kernel's waitForSelector loop polls the FULL window in
+ * every frame that lacks the element, and `executeScript({allFrames:true})`
+ * resolves only when ALL frames settle — so one ad iframe made every
+ * interaction step burn the whole wait budget (~2 s) no matter how fast the
+ * real frame acted. Discovering the host first lets the op run in ONE frame.
+ * A target that is absent EVERYWHERE still takes the plain allFrames path with
+ * its wait armed: that is the page's genuine render window, not per-frame
+ * polling for nothing.
+ *
+ * Returns the hosting frameIds (empty array = "absent in every frame right
+ * now"), or null when discovery itself failed — the caller then falls back to
+ * the plain allFrames injection.
+ */
+async function findHostFrames(
+  tabId: number,
+  op: Op,
+  signal?: AbortSignal,
+): Promise<number[] | null> {
+  const probeOp: Op = {
+    action: 'element_exists',
+    target: op.target as Target,
+    ...(op.resolvePolicy ? { resolvePolicy: op.resolvePolicy } : {}),
+  }
+  const countOf = (injection: chrome.scripting.InjectionResult<unknown>): number => {
+    const value = injection?.result as OpResult | undefined
+    if (!value || typeof value !== 'object') return -1
+    return typeof value.data === 'number' ? value.data : value.found ? 1 : 0
+  }
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  let results: chrome.scripting.InjectionResult<unknown>[]
+  try {
+    results = await abortableWithTimeout(
+      chrome.scripting.executeScript({
+        target: { tabId, allFrames: true },
+        func: runOpViaKernel as unknown as (...args: unknown[]) => unknown,
+        args: [probeOp as unknown as never, KERNEL_VERSION],
+      }),
+      signal,
+      OP_INJECTION_TIMEOUT_MS,
+    )
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') throw error
+    return null
+  }
+  const hosts: number[] = []
+  const cold: number[] = []
+  for (const injection of results) {
+    const count = countOf(injection)
+    if (count === -1) {
+      if (typeof injection?.frameId === 'number') cold.push(injection.frameId)
+    } else if (count > 0 && typeof injection.frameId === 'number') {
+      hosts.push(injection.frameId)
+    }
+  }
+  if (cold.length > 0) {
+    try {
+      const primed = await abortableWithTimeout(
+        chrome.scripting.executeScript({
+          target: { tabId, frameIds: cold },
+          func: runOp as unknown as (...args: unknown[]) => unknown,
+          args: [probeOp as unknown as never],
+        }),
+        signal,
+        OP_INJECTION_TIMEOUT_MS,
+      )
+      for (const injection of primed) {
+        if (countOf(injection) > 0 && typeof injection.frameId === 'number') {
+          hosts.push(injection.frameId)
+        }
+      }
+    } catch (error) {
+      if ((error as Error)?.name === 'AbortError') throw error
+      return null
+    }
+  }
+  return hosts
+}
+
 export async function execOnActiveTab(
   op: Op,
   signal?: AbortSignal,
@@ -609,6 +693,25 @@ export async function execOnActiveTab(
     }
   }
 
+  // Host-frame targeting for waitFor-armed ops (see `findHostFrames`): when a
+  // frame already hosts the element, run the op ONLY there — the other frames
+  // would spend the whole wait window polling for an element that lives
+  // elsewhere. An absent-everywhere target keeps the plain allFrames path with
+  // its wait armed: that window is the page's genuine render chance.
+  let injectTarget: chrome.scripting.InjectionTarget = { tabId: tab.id, allFrames: true }
+  if (
+    typeof tab.id === 'number' &&
+    op.target &&
+    typeof op.waitFor === 'number' &&
+    op.waitFor > 0 &&
+    !targetIsClosedShadow(op.target)
+  ) {
+    const hosts = await findHostFrames(tab.id, op, signal)
+    if (hosts && hosts.length > 0) {
+      injectTarget = { tabId: tab.id, frameIds: hosts }
+    }
+  }
+
   let injections: chrome.scripting.InjectionResult<unknown>[]
   try {
     // Fast path: the persistent content script (src/inpage/content-kernel.ts)
@@ -620,7 +723,7 @@ export async function execOnActiveTab(
     // closures. See src/inpage/kernel.ts.
     injections = await abortableWithTimeout(
       chrome.scripting.executeScript({
-        target: { tabId: tab.id, allFrames: true },
+        target: injectTarget,
         func: runOpViaKernel as unknown as (...args: unknown[]) => unknown,
         args: [op as unknown as never, KERNEL_VERSION],
       }),
