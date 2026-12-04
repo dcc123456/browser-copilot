@@ -26,8 +26,13 @@
  *    animation on the element's own chain). A build-7 kernel answers without
  *    the field, and the driver would read "no animation" for an element that
  *    is mid-transition — the stability sampling exists precisely for that.
+ * 9: `readiness_probe` (one-shot count + actionability facts for the element
+ *    before-wait) joined the vocabulary. A build-8 kernel has no branch for
+ *    it and answers an unknown action — the readiness gate would then read
+ *    "element absent" forever, and every strict-mode step would time out
+ *    waiting for an element that was on the page the whole time.
  *
  * @module inpage/kernel-version
  */
 
-export const KERNEL_VERSION = 8
+export const KERNEL_VERSION = 9

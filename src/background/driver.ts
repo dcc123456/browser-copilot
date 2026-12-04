@@ -680,7 +680,8 @@ export async function execOnActiveTab(
     if (
       op.action === 'element_exists' ||
       op.action === 'count_elements' ||
-      op.action === 'actionability'
+      op.action === 'actionability' ||
+      op.action === 'readiness_probe'
     ) {
       return runClosedShadowProbe(tab.id, tab.url ?? '', op)
     }
@@ -940,6 +941,26 @@ async function runClosedShadowProbe(tabId: number, frameUrl: string, op: Op): Pr
       found: probe.state !== 'missing',
       note: `封闭 Shadow DOM：${probe.state}`,
       data: {
+        state: probe.state,
+        visible: probe.visible,
+        enabled: probe.enabled,
+        occluded: probe.occluded,
+        rect: probe.rect,
+      },
+    }
+  }
+  if (op.action === 'readiness_probe') {
+    // The readiness gate's one-shot probe: same facts as `actionability` plus
+    // the match count, so present/visible/enabled all answer from this look.
+    // `animating` is not observable through the CDP shadow probe — omitting it
+    // reads as "not animating", which only skips the driver's extra sampling.
+    return {
+      ...base,
+      ok: true,
+      found: probe.matchCount > 0,
+      note: `封闭 Shadow DOM：${probe.state}`,
+      data: {
+        count: probe.matchCount,
         state: probe.state,
         visible: probe.visible,
         enabled: probe.enabled,

@@ -166,6 +166,29 @@ describe('execOnActiveTab reads closed-shadow targets over CDP', () => {
     })
   })
 
+  it('answers readiness_probe with count + facts in one shot', async () => {
+    // The gate's batched before-wait probe must be answered over CDP too: an
+    // unhandled action here reads as "element absent" and the wait would spin
+    // forever on a shadowed element the very next call clicks fine.
+    const { execOnActiveTab } = await driver()
+
+    const out = await execOnActiveTab(
+      { action: 'readiness_probe', target: shadowTarget },
+      undefined,
+      TAB.id,
+    )
+
+    expect(out.ok).toBe(true)
+    expect(out.data).toMatchObject({
+      count: 1,
+      state: 'ready',
+      visible: true,
+      enabled: true,
+      occluded: false,
+    })
+    expect(executeScript).not.toHaveBeenCalled()
+  })
+
   it('reports an absent shadow element as missing rather than refusing', async () => {
     sendCommand.mockImplementation(async (_target: unknown, method: string) => {
       if (method === 'DOM.getDocument') return { root: piercedTree }
