@@ -800,8 +800,20 @@ export async function execOnActiveTab(
     )
   }
 
-  const rank = (result: OpResult): number =>
-    (result.found ? 4 : 0) + (result.ok ? 2 : 0) + (result.isTopFrame ? 1 : 0)
+  // Cross-frame pick. `element_exists`/`count_elements` answer `found: true`
+  // even for a zero count ("a count is an answer, not a match verdict"), so a
+  // plain found/ok/topFrame score would let the TOP frame's 0 beat an iframe's
+  // real matches — `loop-elements` then reports "0 iterations" on a page whose
+  // items simply live in a frame. A count picks the frame with the most
+  // matches; the top frame still wins when every frame reports 0 (its error is
+  // the most meaningful one).
+  const rank = (result: OpResult): number => {
+    if (op.action === 'count_elements') {
+      const count = typeof result.data === 'number' ? result.data : 0
+      return (count > 0 ? 16 + count : 0) + (result.isTopFrame ? 1 : 0)
+    }
+    return (result.found ? 4 : 0) + (result.ok ? 2 : 0) + (result.isTopFrame ? 1 : 0)
+  }
   results.sort((a, b) => rank(b) - rank(a))
   const best = results[0] as OpResult
 
