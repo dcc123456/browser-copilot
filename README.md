@@ -22,18 +22,18 @@ watch or stay hands-off.
 
 ### Feature overview
 
-| Area        | Feature            | What it does                                                                            | Where                            |
-| ----------- | ------------------ | --------------------------------------------------------------------------------------- | -------------------------------- |
-| Chat        | AI side panel      | Reads the page and acts: clicks, fills, scrolls, switches tabs, and runs the whole flow | Toolbar icon → ask               |
-| Chat        | Skills             | Turns repeatable know-how into one-tap instructions                                     | Type `/` or Skills tab           |
-| Automation  | Workflow editor    | 56 block types; record, AI-generate, or hand-build                                      | Workflows → Edit                 |
-| Automation  | Scheduled tasks    | Once / daily / weekly / cron; outputs can chain into the next task                      | Tasks tab                        |
-| Automation  | Marketplace        | Publish, search, and install shared workflows                                           | More → Marketplace               |
-| Integration | Feishu / Lark      | Push results to groups; DM the bot to run tasks remotely                                | Tasks → Feishu/Lark              |
-| Integration | MCP local access   | Let coding agents such as Claude Code drive your real Chrome                            | Settings → Local agent access    |
-| Integration | Element picker     | Crosshair to copy CSS / text / HTML                                                     | More → Settings → Element picker |
-| Data        | Local file storage | Data saved as real files, beyond the browser's 10MB quota                               | Settings → Storage location      |
-| Data        | Auto-update        | Checks versions, verifies, backs up, and reloads in one click                           | Settings → Updates               |
+| Area        | Feature            | What it does                                                                                                        | Where                            |
+| ----------- | ------------------ | ------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Chat        | AI side panel      | Reads the page and acts: clicks, fills, scrolls, switches tabs, and runs the whole flow                             | Toolbar icon → ask               |
+| Chat        | Skills             | Turns repeatable know-how into one-tap instructions                                                                 | Type `/` or Skills tab           |
+| Automation  | Workflow editor    | 56 block types; record, AI-generate, or hand-build                                                                  | Workflows → Edit                 |
+| Automation  | Scheduled tasks    | Once / daily / weekly / cron; outputs can chain into the next task                                                  | Tasks tab                        |
+| Automation  | Marketplace        | Publish, search, and install shared workflows                                                                       | More → Marketplace               |
+| Integration | Feishu / Lark      | Push results to groups; DM the bot to run tasks remotely                                                            | Tasks → Feishu/Lark              |
+| Integration | MCP local access   | Let coding agents such as Claude Code drive your real Chrome                                                        | Settings → Local agent access    |
+| Integration | Element picker     | Crosshair to copy CSS / text / HTML                                                                                 | More → Settings → Element picker |
+| Data        | Local file storage | Conversations, skills, workflows and the whole settings object saved as real files, beyond the browser's 10MB quota | Settings → Storage location      |
+| Data        | Auto-update        | Checks versions, verifies, backs up, and reloads in one click                                                       | Settings → Updates               |
 
 ### Tips
 
@@ -521,6 +521,14 @@ _cloud_ blocks — Google Sheets/Drive, block packages, cloud AI workflows — a
 listed for compatibility but not executable.) Every block has a dedicated edit
 form, can be disabled individually, and can carry its own error handling: retry
 or fall back to another branch on failure.
+
+**Variables inside a condition.** Either side of a comparison row can be a
+**Variable** instead of a literal: type the bare name or path (`a`, `user.name`,
+`rows[0].value`) without `{{...}}`, and upstream names appear as suggestions. A
+condition can therefore test "variable `a` equals `是`" or "variable `a` equals
+variable `b`", and a **While loop** re-reads those operands before every
+iteration, so a body that changes them affects the next check. Older `{{a}}`
+operands keep working.
 
 **Precision targeting.** A built-in element picker generates a CSS or XPath
 selector for any target — hover to highlight, click to lock, walk up or down

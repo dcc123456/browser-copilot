@@ -4,6 +4,66 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.24] - 2026-12-06
+
+### Added — Either side of a comparison can be a variable
+
+A condition row used to compare a Value (optionally with `{{a}}` interpolation)
+against another operand. Either side can now be a **Variable**: type the bare
+name or path (`a`, `user.name`, `rows[0].value`) without `{{...}}`, and upstream
+variable names appear as suggestions in the input. "Variable `a` equals `是`" and
+"variable `a` equals variable `b`" both work, existing `{{a}}` operands keep
+working, and a **While loop** re-reads its variable operands before every
+iteration, so a body that changes them affects the next check. The operand is
+resolved by the shared condition tree, so the extension engine and the Runner
+behave the same.
+
+### Added — Settings are saved into the storage folder
+
+Picking a folder under **Settings → Storage location** now writes the complete
+Settings object to `settings.json` in that folder: provider profiles, API keys,
+custom request headers, the local-agent token and every other field. The folder
+carries the whole configuration and can be moved to another machine. Browser
+storage keeps only the extension's own configuration (schema version, Feishu
+config, marketplace credentials and caches, panel positions) plus writes made
+while the folder is unreachable, which are replayed on reconnect. The schema
+moves to 11 and settles which copy is authoritative once: a browser copy holding
+real settings is written over an older file, while a browser copy that is
+missing or pristine never overwrites a real file. `settings.json` stores those
+credentials in plaintext — anyone who can read the file can read them, and a
+cloud-synced folder syncs them too.
+
+### Changed — Interaction nodes are faster on multi-frame pages
+
+Three latency fixes on the readiness path. The before-wait now asks for
+present / visible / enabled in one injection instead of three; the driver skips
+its own actionability sampling when the gate just confirmed a ready and
+non-animating element; and a wait-armed op is injected into the frame that hosts
+the target instead of into every frame. A strict interaction node on a page with
+an ad iframe no longer waits out the whole budget in frames that never had the
+element.
+
+### Fixed — A loop over elements no longer reads zero from an iframe
+
+`count_elements` answers `found: true` even for a zero count, so the driver's
+cross-frame score ranked the top frame's 0 above an iframe's real matches; the
+loop then read 0 and never ran its body. A count now ranks frames by the actual
+number of matches, and the top frame still wins when every frame reports 0
+because its error is the most meaningful one. `element_selector_at` already
+preferred a frame that found something, so a count and its selectors now come
+from the same frame.
+
+### Fixed — Readiness probes reach stale kernels and closed shadow roots
+
+Two regressions from the batched readiness probe turned "the element is on the
+page" into "absent forever", making every strict step time out.
+`readiness_probe` joined the kernel vocabulary without a version bump, so a
+frame still holding the previous resident kernel answered it generically; the
+kernel version is now 9 and a stale kernel is treated as absent and re-injected.
+The closed-shadow branch dispatched `element_exists` / `count_elements` /
+`actionability` over `chrome.debugger` but not `readiness_probe`, so a shadowed
+target fell through to "action unsupported". Both now answer from the same probe.
+
 ## [0.6.23] - 2026-12-01
 
 ### Changed — Updates overwrite the install folder without a backup
