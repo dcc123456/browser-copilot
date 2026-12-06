@@ -56,6 +56,7 @@ Evaluates its named output paths from top to bottom and continues on the first p
 - Imported workflows may carry a legacy `code` expression; it wins over `paths` and the node then uses `output-1` (true) and `output-2` (false). The editor writes `paths`, which is authoritative whenever the key exists — including an empty list, which routes every run to **fallback**.
 - **Retry if no conditions are met** and its two numbers are stored for round-tripping but are not applied by the engine in this build. A **Delay** step before the node, or a **While loop** driven by the page, is the working alternative.
 - A condition row compares two values with an operator (`Equals`, `Contains`, numeric comparisons, a regex, …) or stands alone: element exists / not exists / visible, data exists, or a code snippet. Element checks run against the current page after interpolation.
+- Either side of a comparison can be a **Variable**. Enter its bare name or path (`a`, `user.name`, `rows[0].value`), without `{{...}}`; upstream variable names appear as input suggestions. For example, variable `a` can equal the value `是`, or variable `a` can equal variable `b`. A **Value** operand with `{{a}}` remains supported for existing workflows.
 
 <!-- operator:element-exists -->
 
@@ -108,6 +109,7 @@ Repeats the attached branch while its condition holds, testing the condition bef
 ### Browser Copilot notes
 
 - A false first check means zero iterations and the run continues on **end**.
+- Variable operands are read again before every iteration, so changes made by the loop body affect the next condition check.
 - The loop is capped at 1,000 iterations. After the 1,001st iteration the run fails with an iteration-limit error instead of spinning; the node is reported as failed and **end** is not followed.
 - A node with no saved condition logs an error and runs zero iterations. The editor opens with one OR group of two empty rows, but they are only written to the node once you edit the tree — and empty compared with empty holds, so an unchanged default tree would loop until the cap. Fill in real operands.
 - **Stop loop** leaves through **end**. A loop breakpoint that only skips the current item still consumes one iteration against the cap, so a body that always skips cannot bypass the guard.

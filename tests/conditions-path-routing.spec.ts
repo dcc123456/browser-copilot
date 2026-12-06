@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { runWorkflow } from '../src/background/workflow-engine/engine'
 import { EXECUTORS } from '../src/background/workflow-engine/executors'
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../src/lib/workflow/types'
+import type { ConditionItem } from '../src/lib/workflow/condition-tree'
 
 const node = (id: string, label: string, data: Record<string, unknown> = {}): WorkflowNode => ({
   id,
@@ -44,8 +45,16 @@ function withBody(order: string[]) {
   }
 }
 
+function valueOperand(id: string, value: unknown): ConditionItem {
+  return { id, category: 'value', type: 'value', data: { value } }
+}
+
+function variableOperand(id: string, name: string): ConditionItem {
+  return { id, category: 'value', type: 'variable', data: { name } }
+}
+
 /** A path whose tree is `left eq right` (no page access needed). */
-function eqPath(id: string, name: string, left: string, right: string) {
+function comparePath(id: string, name: string, left: ConditionItem, right: ConditionItem) {
   return {
     id,
     name,
@@ -55,16 +64,16 @@ function eqPath(id: string, name: string, left: string, right: string) {
         conditions: [
           {
             id: `r-${id}`,
-            items: [
-              { id: `${id}-l`, category: 'value', type: 'value', data: { value: left } },
-              { id: `${id}-c`, category: 'compare', type: 'eq' },
-              { id: `${id}-r`, category: 'value', type: 'value', data: { value: right } },
-            ],
+            items: [left, { id: `${id}-c`, category: 'compare', type: 'eq' }, right],
           },
         ],
       },
     ],
   }
+}
+
+function eqPath(id: string, name: string, left: string, right: string) {
+  return comparePath(id, name, valueOperand(`${id}-l`, left), valueOperand(`${id}-r`, right))
 }
 
 const GATE = (paths: unknown): WorkflowNode =>
@@ -114,6 +123,51 @@ describe('conditions block · ordered path routing', () => {
       { executors: withBody(order) },
     )
     expect(result.completedNodeIds).toEqual(['gate', 'fb'])
+  })
+
+  it.each([
+    {
+      scenario: 'a variable equals a literal',
+      variables: { a: '是', b: '否' },
+      expected: 'a',
+    },
+    {
+      scenario: 'a variable equals another variable',
+      variables: { a: '否', b: '否' },
+      expected: 'b',
+    },
+    {
+      scenario: 'neither variable condition matches',
+      variables: { a: '否', b: '是' },
+      expected: 'fb',
+    },
+  ])('routes when $scenario', async ({ variables, expected }) => {
+    const order: string[] = []
+    const result = await runWorkflow(
+      makeWorkflow(
+        [
+          GATE([
+            comparePath('p1', 'Literal', variableOperand('p1-l', 'a'), valueOperand('p1-r', '是')),
+            comparePath(
+              'p2',
+              'Variable',
+              variableOperand('p2-l', 'a'),
+              variableOperand('p2-r', 'b'),
+            ),
+          ]),
+          node('a', 'mark'),
+          node('b', 'mark'),
+          node('fb', 'mark'),
+        ],
+        [
+          edge('gate', 'a', 'conditions-output-p1'),
+          edge('gate', 'b', 'conditions-output-p2'),
+          edge('gate', 'fb', 'conditions-output-none'),
+        ],
+      ),
+      { variables, executors: withBody(order) },
+    )
+    expect(result.completedNodeIds).toEqual(['gate', expected])
   })
 
   it('does not fall through to a sibling when the matched path is unwired', async () => {

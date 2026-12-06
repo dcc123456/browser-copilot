@@ -23,6 +23,7 @@
 
 import { Plus, Trash2 } from 'lucide-react'
 import { Field, IconButton, Select, TextArea, TextInput } from '../shared/Field'
+import { useAvailableVariables } from '../shared/SlashVariableMenu'
 import { useEditorLocale } from '../../locale-context'
 import { id } from './shared'
 
@@ -55,6 +56,13 @@ export interface CompareTypeDef {
 
 export const VALUE_TYPES: ValueTypeDef[] = [
   { id: 'value', category: 'value', name: 'Value', compareable: true, data: { value: '' } },
+  {
+    id: 'variable',
+    category: 'value',
+    name: 'Variable',
+    compareable: true,
+    data: { name: '' },
+  },
   {
     id: 'code',
     category: 'value',
@@ -208,6 +216,7 @@ export function defaultWhileConditions(): OrGroup[] {
 
 const INPUT_LABELS: Record<string, { label: string; placeholder?: string }> = {
   value: { label: 'Value', placeholder: 'abc123' },
+  name: { label: 'Variable name', placeholder: 'a' },
   selector: { label: 'CSS selector or XPath', placeholder: '.class' },
   attrName: { label: 'Attribute name', placeholder: 'name' },
   dataPath: { label: 'Data path', placeholder: 'variables@variableName' },
@@ -221,7 +230,9 @@ function ValueItemEditor({
   onChange: (next: BuilderValueItem) => void
 }) {
   const { bt } = useEditorLocale()
+  const availableVariables = useAvailableVariables()
   const valueDef = VALUE_TYPES.find((v) => v.id === item.type)
+  const variableListId = `condition-variable-${item.id}`
 
   const setType = (newType: string) => {
     const def = VALUE_TYPES.find((v) => v.id === newType)
@@ -253,7 +264,15 @@ function ValueItemEditor({
                 value={item.data[key] ?? ''}
                 placeholder={INPUT_LABELS[key]?.placeholder ?? key}
                 onChange={(v) => setData(key, v)}
+                list={item.type === 'variable' ? variableListId : undefined}
               />
+              {item.type === 'variable' && (
+                <datalist id={variableListId}>
+                  {availableVariables.map((variable) => (
+                    <option key={variable.name} value={variable.name} />
+                  ))}
+                </datalist>
+              )}
             </div>
           ))}
       </div>

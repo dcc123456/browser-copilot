@@ -753,6 +753,59 @@ describe('workflow phase 4 — loop-data', () => {
     expect(seen).toEqual([0, 1, 2])
   })
 
+  it('while-loop re-evaluates variable operands after every body run', async () => {
+    const seen: unknown[] = []
+    const wf = makeWorkflow(
+      [
+        node('t', 'manual'),
+        node('loop', 'while-loop', {
+          conditions: [
+            {
+              id: 'group',
+              conditions: [
+                {
+                  id: 'row',
+                  items: [
+                    {
+                      id: 'left',
+                      category: 'value',
+                      type: 'variable',
+                      data: { name: 'counter' },
+                    },
+                    { id: 'operator', category: 'compare', type: 'lt' },
+                    {
+                      id: 'right',
+                      category: 'value',
+                      type: 'variable',
+                      data: { name: 'limit' },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        node('body', 'body'),
+        node('exit', 'exit'),
+      ],
+      [edge('t', 'loop'), edge('loop', 'body'), edge('body', 'exit')],
+    )
+    const result = await runWorkflow(wf, {
+      variables: { counter: 0, limit: 3 },
+      executors: {
+        ...EXECUTORS,
+        body: async (_d, ctx) => {
+          seen.push(ctx.variables['counter'])
+          ctx.variables['counter'] = Number(ctx.variables['counter']) + 1
+          return null
+        },
+        exit: async () => null,
+      },
+    })
+    expect(result.outcome).toBe('ok')
+    expect(seen).toEqual([0, 1, 2])
+  })
+
   it('loop-elements iterates the count from the loopElementCounter hook', async () => {
     const seen: unknown[] = []
     const wf = makeWorkflow(

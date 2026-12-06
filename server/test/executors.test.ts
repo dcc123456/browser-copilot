@@ -462,6 +462,34 @@ describe('server executors', () => {
     expect(next2).toBe('node-no')
   })
 
+  it('conditions compare variable operands against the current variable store', async () => {
+    const registry = createExecutors(makeDeps(makeDriverStub()))
+    const data = {
+      conditions: [
+        {
+          conditions: [
+            {
+              items: [
+                { category: 'value', type: 'variable', data: { name: 'a' } },
+                { category: 'compare', type: 'eq' },
+                { category: 'value', type: 'variable', data: { name: 'b' } },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+    const matching = makeCtx({ a: '是', b: '是' })
+    matching.outputs['true'] = 'node-yes'
+    matching.outputs['false'] = 'node-no'
+    expect(await registry['conditions']!(data, matching)).toBe('node-yes')
+
+    const different = makeCtx({ a: '是', b: '否' })
+    different.outputs['true'] = 'node-yes'
+    different.outputs['false'] = 'node-no'
+    expect(await registry['conditions']!(data, different)).toBe('node-no')
+  })
+
   it('javascript-code expression conditions evaluate via driver JS', async () => {
     const registry = createExecutors(makeDeps(makeDriverStub()))
     const ctx = makeCtx({ count: 5 })

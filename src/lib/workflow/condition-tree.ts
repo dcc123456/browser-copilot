@@ -198,6 +198,8 @@ async function resolveValueItem(item: ConditionItem, env: ConditionEnv): Promise
   const selector = String(resolveTokens(data['selector'], env) ?? '')
 
   switch (type) {
+    case 'variable':
+      return getByPath(env.vars, String(data['name'] ?? '').trim())
     case 'value':
       return resolveTokens(data['value'], env)
     case 'code':

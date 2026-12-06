@@ -5,9 +5,12 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { act, createElement } from 'react'
+import { act, createElement, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import EditConditions from '../src/workflow-editor/blocks/batchC/EditConditions'
+import ConditionBuilder, {
+  type OrGroup,
+} from '../src/workflow-editor/blocks/batchC/ConditionBuilder'
 import { EDITOR_STRINGS } from '../src/workflow-editor/i18n'
 import { EditorLocaleContext, makeEditorLocale } from '../src/workflow-editor/locale-context'
 import type { ConditionPath } from '../src/lib/workflow/condition-tree'
@@ -184,6 +187,98 @@ describe('conditions block form · condition modal', () => {
     click(textButton(document, 'Close'))
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(patches).toHaveLength(0)
+  })
+})
+
+describe('condition builder · variable operands', () => {
+  it('selects variables on both sides and stores their bare names', async () => {
+    const initial: OrGroup[] = [
+      {
+        id: 'group',
+        conditions: [
+          {
+            id: 'row',
+            items: [
+              { id: 'left', category: 'value', type: 'value', data: { value: '' } },
+              { id: 'operator', category: 'compare', type: 'eq' },
+              { id: 'right', category: 'value', type: 'value', data: { value: '' } },
+            ],
+          },
+        ],
+      },
+    ]
+    let current = initial
+
+    function ControlledBuilder() {
+      const [groups, setGroups] = useState(initial)
+      return createElement(ConditionBuilder, {
+        value: groups,
+        onChange: (next) => {
+          current = next
+          setGroups(next)
+        },
+      })
+    }
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+    const t = (key: string) => (EDITOR_STRINGS.en as Record<string, string>)[key] ?? key
+    await act(async () => {
+      root.render(
+        createElement(
+          EditorLocaleContext.Provider,
+          { value: makeEditorLocale('en', t) },
+          createElement(ControlledBuilder),
+        ),
+      )
+    })
+
+    const chooseType = (index: number, value: string) => {
+      const select = container.querySelectorAll<HTMLSelectElement>('select')[index]!
+      act(() => {
+        select.value = value
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    }
+
+    expect(container.querySelector('option[value="variable"]')).not.toBeNull()
+    chooseType(0, 'variable')
+    chooseType(2, 'variable')
+
+    const typeName = (index: number, value: string) => {
+      const input = container.querySelectorAll<HTMLInputElement>('input[placeholder="a"]')[index]!
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+          input,
+          value,
+        )
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    typeName(0, 'a')
+    typeName(1, 'b')
+
+    const items = current[0]!.conditions[0]!.items
+    expect(items[0]).toMatchObject({ type: 'variable', data: { name: 'a' } })
+    expect(items[2]).toMatchObject({ type: 'variable', data: { name: 'b' } })
+    expect(
+      [...container.querySelectorAll<HTMLInputElement>('input[placeholder="a"]')].map(
+        (input) => input.value,
+      ),
+    ).toEqual(['a', 'b'])
+
+    const lists = [...container.querySelectorAll<HTMLDataListElement>('datalist')]
+    expect(lists.map((list) => list.id)).toEqual([
+      'condition-variable-left',
+      'condition-variable-right',
+    ])
+    expect(
+      [...container.querySelectorAll('input[placeholder="a"]')].map((input) =>
+        input.getAttribute('list'),
+      ),
+    ).toEqual(lists.map((list) => list.id))
   })
 })
 

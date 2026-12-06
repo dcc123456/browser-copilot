@@ -32,6 +32,9 @@ vi.mock('../src/lib/storage', async (importOriginal) => {
 import { act, createElement, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { TextArea, TextInput } from '../src/workflow-editor/blocks/shared/Field'
+import ConditionBuilder, {
+  type OrGroup,
+} from '../src/workflow-editor/blocks/batchC/ConditionBuilder'
 import {
   SlashMenuProvider,
   useAvailableVariables,
@@ -363,6 +366,59 @@ describe('the credential rows', () => {
     type(el, '/')
     expect(menu()?.textContent).toContain('lastText')
     expect(menu()?.textContent).not.toContain('GitHub PAT')
+  })
+})
+
+describe('condition variable operands', () => {
+  it('suggests bare upstream names without opening the template menu', async () => {
+    function BuilderUnderTest() {
+      const [groups, setGroups] = useState<OrGroup[]>([
+        {
+          id: 'group',
+          conditions: [
+            {
+              id: 'row',
+              items: [
+                { id: 'left', category: 'value', type: 'variable', data: { name: '' } },
+                { id: 'operator', category: 'compare', type: 'eq' },
+                { id: 'right', category: 'value', type: 'value', data: { value: '' } },
+              ],
+            },
+          ],
+        },
+      ])
+      return createElement(ConditionBuilder, { value: groups, onChange: setGroups })
+    }
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    mounted.push(root)
+    await act(async () => {
+      root.render(
+        createElement(
+          EditorLocaleContext.Provider,
+          { value: locale() },
+          createElement(SlashMenuProvider, {
+            nodeId: 'target',
+            graph: () => GRAPH,
+            insertSecret: async () => 'unused',
+            children: createElement(BuilderUnderTest),
+          }),
+        ),
+      )
+    })
+
+    const input = container.querySelector<HTMLInputElement>('input[list="condition-variable-left"]')
+    expect(input).not.toBeNull()
+    const options = [...container.querySelectorAll('datalist option')].map((option) =>
+      option.getAttribute('value'),
+    )
+    expect(options).toEqual(['keyword', 'lastText', 'pageUrl'])
+
+    type(input!, '/')
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
+    expect(input!.value).toBe('/')
   })
 })
 
