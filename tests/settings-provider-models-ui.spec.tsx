@@ -12,6 +12,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import ModelsTab from '../src/sidepanel/ModelsTab'
 import { I18nProvider } from '../src/sidepanel/i18n'
+import { STORAGE_RECONNECTED_EVENT } from '../src/lib/fs-reconnect'
 import { messagesFor } from '../src/lib/i18n'
 import type { Settings } from '../src/lib/types'
 import type { ProviderProfile } from '../src/lib/providers'
@@ -261,6 +262,42 @@ describe('the provider model list', () => {
     // Unticking the model in use hands the selection to the next remaining one.
     await checkFetchedModel(container, 'deepseek-chat')
     expect(addedModels(container)).toEqual(['deepseek-reasoner'])
+  })
+})
+
+describe('reconnecting the storage folder', () => {
+  it('re-reads settings and shows the model that landed in the folder', async () => {
+    currentSettings = settingsWith({ model: 'deepseek-chat', models: ['deepseek-chat'] })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    containers.push(container)
+    const root = createRoot(container)
+    roots.push(root)
+    await act(async () => {
+      root.render(
+        createElement(
+          I18nProvider,
+          { value: { locale: 'en', t: messagesFor('en') } },
+          createElement(ModelsTab),
+        ),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('deepseek-chat')
+
+    // The folder reconnected with a newer model; without a reload the card
+    // keeps showing the fallback value read while it was unreachable.
+    currentSettings = settingsWith({ model: 'deepseek-reasoner', models: ['deepseek-reasoner'] })
+    await act(async () => {
+      window.dispatchEvent(new Event(STORAGE_RECONNECTED_EVENT))
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(container.textContent).toContain('deepseek-reasoner')
   })
 })
 

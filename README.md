@@ -871,16 +871,24 @@ written under a `browser-copilot/` folder inside your chosen directory:
 
 - `conversations/<id>.json` — chat transcripts;
 - `skills/<slug>/SKILL.md` — [skills](#skills), one folder per skill;
-- `<key>.json` — everything else: settings, providers, workflows, profile,
-  credentials, and more.
+- `settings.json` — the complete settings object, including model providers,
+  their API keys, custom request headers, and the local-agent token;
+- `<key>.json` — everything else: workflows, profile, credentials, and more.
 
-Once a folder is chosen nothing is written to `chrome.storage.local` any more, so
-its 10 MB quota stops being a ceiling. The one thing that can still land there is
-a write made while the folder is momentarily unavailable — right after a browser
-restart, before you have re-granted access; it is readable from there and pushed
-into the folder the next time the panel opens. Switch back to browser storage any
-time from the same settings card: the folder is copied back first, so nothing is
-left behind. Existing data migrates to the folder the first time you pick it.
+> **Plaintext credentials.** `settings.json` stores provider API keys, custom
+> headers, and the local-agent token **unencrypted**. Anyone who can read the
+> file can read those credentials. If the folder you pick is synchronized by a
+> cloud drive, that service will sync them too.
+
+With a folder chosen, settings and content are written to files, so the 10 MB
+`chrome.storage.local` quota stops being a ceiling. Browser storage is still used
+for the extension's own configuration (schema version, Feishu config, marketplace
+credentials and caches, panel positions) and for writes made while the folder is
+momentarily unavailable — right after a browser restart, before you have
+re-granted access; those writes are readable from there and pushed into the
+folder the next time the panel opens. Switch back to browser storage any time
+from the same settings card: the folder is copied back first, so nothing is left
+behind. Existing data migrates to the folder the first time you pick it.
 
 | Permission            | Purpose                                                                                                   |
 | --------------------- | --------------------------------------------------------------------------------------------------------- |

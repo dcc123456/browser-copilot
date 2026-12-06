@@ -100,15 +100,17 @@ export default function App() {
     }
   }, [])
 
+  const refreshLocale = useCallback(async (): Promise<void> => {
+    try {
+      const result = await sendCommand({ type: 'settings.get' })
+      if (result.type === 'settings') setLocaleSetting(result.settings.locale ?? 'auto')
+    } catch {
+      setLocaleSetting('auto')
+    }
+  }, [])
+
   useEffect(() => {
-    void (async () => {
-      try {
-        const result = await sendCommand({ type: 'settings.get' })
-        if (result.type === 'settings') setLocaleSetting(result.settings.locale ?? 'auto')
-      } catch {
-        setLocaleSetting('auto')
-      }
-    })()
+    void refreshLocale()
     void refreshSkills()
     void refreshAgents()
     // Best-effort drain of the storage outbox: writes the service worker
@@ -116,7 +118,15 @@ export default function App() {
     // restart, before the panel re-granted access) are pushed into the folder
     // here. Idempotent and safe to run on every open.
     void syncToFiles().catch(() => {})
-  }, [refreshSkills, refreshAgents])
+  }, [refreshLocale, refreshSkills, refreshAgents])
+
+  // A reconnected folder may hold a different `locale` than the fallback copy
+  // shown while it was unreachable; re-read so the whole panel switches with it.
+  useEffect(() => {
+    const reload = (): void => void refreshLocale()
+    window.addEventListener(STORAGE_RECONNECTED_EVENT, reload)
+    return () => window.removeEventListener(STORAGE_RECONNECTED_EVENT, reload)
+  }, [refreshLocale])
 
   // An extension update drops the storage folder's granted permission (Chrome
   // re-granting requires a user gesture, which the worker can never provide —

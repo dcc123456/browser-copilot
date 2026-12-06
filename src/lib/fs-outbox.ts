@@ -29,8 +29,10 @@
  *   cache index, so an entry older than the file's last write is dropped
  *   instead of regressing it.
  *
- * Config keys (`settings`, `schemaVersion`, …) never enter either structure —
- * they live in `chrome.storage.local` permanently by design.
+ * Config keys (`schemaVersion`, `feishuConfig`, …) never enter either structure —
+ * they live in `chrome.storage.local` permanently by design. `settings` is user
+ * content (it follows the chosen directory), so it CAN be parked here when the
+ * folder is unreachable.
  *
  * @module lib/fs-outbox
  */

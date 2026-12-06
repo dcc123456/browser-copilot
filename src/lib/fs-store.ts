@@ -18,11 +18,13 @@
  *   read cache — see `lib/fs-outbox.ts`. Neither structure is a second copy:
  *   the outbox drains into files and empties, the cache is a read-side
  *   convenience that is cleared when file mode ends.
- * - **Config keys** (`settings`, `schemaVersion`, `feishuConfig`, panel
- *   positions) are extension configuration, not user content: they live in
- *   `chrome.storage.local` permanently, in every mode, and are never written
- *   to the directory. (Older versions did migrate them into files; the read
- *   path adopts such legacy files back into browser storage once.)
+ * - **Config keys** (`schemaVersion`, `feishuConfig`, panel positions,
+ *   marketplace credentials/caches) are extension configuration, not user
+ *   content: they live in `chrome.storage.local` permanently, in every mode, and
+ *   are never written to the directory. (Older versions did migrate them into
+ *   files; the read path adopts such legacy files back into browser storage
+ *   once.) The complete `settings` object is NOT config — it is user content and
+ *   lives in `settings.json` so a folder carries the whole configuration.
  *
  * The picker and permission requests require a window plus a user gesture, so
  * those entry points (`pickStorageDirectory`, `ensureFileAccess`, `syncToFiles`)
@@ -58,6 +60,7 @@ import {
   enqueueOutbox,
   hasChromeStorage,
   readCache,
+  readOutboxEntry,
   readOutboxMap,
   removeCache,
   replayOutbox,
@@ -105,9 +108,12 @@ export interface StorageArea {
  * mode — the directory holds user content, not the extension's own settings.
  * Everything else routed through the area is user content and lives in the
  * configured directory.
+ *
+ * `settings` is deliberately NOT here: the complete Settings object (provider
+ * profiles, keys, headers, local-agent token) is saved to `settings.json` in
+ * the chosen directory so a folder carries the whole configuration with it.
  */
 export const CONFIG_KEYS: ReadonlySet<string> = new Set([
-  'settings',
   'schemaVersion',
   'feishuConfig',
   // The marketplace PAT is a credential: it must stay in chrome.storage.local
@@ -547,27 +553,19 @@ export function isStorageDirectoryConfigured(): Promise<boolean> {
 }
 
 /**
- * Reads a config key's legacy file — left in the directory by versions that
- * migrated config into it — and adopts the value into browser storage.
- *
- * Returns the file's value, or `undefined` when no directory is usable, the
- * file is absent, or it is unparsable (in which case browser storage is left
- * untouched). Only config keys are adoptable; content keys live in the file
- * area and have their own read layers.
+ * Drops a parked content write when it matches `shouldDiscard`, leaving every
+ * other pending entry untouched. Used by the settings migration to clear a
+ * pristine (default) pending copy so reconnecting cannot replay it over a real
+ * file. The actual removal reuses {@link dropOutboxEntry}, so it runs under the
+ * same outbox lock.
  */
-export async function adoptLegacyConfigValue(key: string): Promise<unknown> {
-  if (!isConfigKey(key)) return undefined
-  const handle = await resolveHandle(false)
-  if (!handle) return undefined
-  const text = await new FsDirectory(handle).readText(keyToPath(key))
-  if (text === null) return undefined
-  try {
-    const value = JSON.parse(text) as unknown
-    await chromeLocalArea.set({ [key]: value }).catch(() => undefined)
-    return value
-  } catch {
-    return undefined
-  }
+export async function discardPendingValue(
+  key: string,
+  shouldDiscard: (value: unknown) => boolean,
+): Promise<void> {
+  const pending = await readOutboxEntry(key)
+  if (!pending || !shouldDiscard(pending.value)) return
+  await dropOutboxEntry(key)
 }
 
 // --- Public entry points -----------------------------------------------------

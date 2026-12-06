@@ -18,11 +18,12 @@ import {
   fileStorageArea,
   getGrantedFsDirectory,
   isStorageDirectoryConfigured,
-  adoptLegacyConfigValue,
+  discardPendingValue,
   SKILLS_DIR,
   agentPath,
   skillPath,
 } from './fs-store'
+import { chromeLocalArea } from './fs-outbox'
 import { withKeyLock } from './key-lock'
 import { jsonBytes } from './persist-budget'
 import { skillFromMarkdown, skillSlug, skillToMarkdown } from './skills-import'
@@ -108,7 +109,7 @@ const KEY_CONVERSATIONS_META = 'conversations'
  * - v10: drop the seeded keyless Pollinations profile; providers start empty
  *   and every provider requires the user's own key.
  */
-export const SCHEMA_VERSION = 10
+export const SCHEMA_VERSION = 11
 
 export const DEFAULT_SETTINGS: Settings = {
   providers: [],
@@ -301,6 +302,28 @@ export function normalizeStoredSettings(raw: unknown): Settings {
  * steady-state cost is two storage reads per worker start and no writes.
  */
 export async function ensureSchema(): Promise<void> {
+  // Version gate read straight from browser storage (schemaVersion is config).
+  // The settings migration must run BEFORE any content read/write below, whose
+  // background outbox replay would otherwise push a pristine pending settings
+  // entry over a real `settings.json`.
+  const schemaStored = await chromeLocalArea.get(KEY_SCHEMA)
+  const needsUpgrade = schemaStored[KEY_SCHEMA] !== SCHEMA_VERSION
+  const configured = needsUpgrade ? await isStorageDirectoryConfigured() : false
+  // Settings moved from browser config into the chosen directory in schema 11.
+  // Resolve the browser-vs-file authority BEFORE normalizing: in directory mode
+  // the file is authoritative, so a browser default (possibly fabricated while
+  // the handle was unreachable) must never reach the outbox and overwrite it.
+  const skipSettingsNormalization = needsUpgrade
+    ? await migrateSettingsForDirectory(configured)
+    : false
+
+  // Ship the built-in skills (skill-generator, workflow-generator, plan) and
+  // the built-in supervisor + specialist agents on every bootstrap.
+  await seedBuiltInSkills()
+  await seedBuiltInAgents()
+
+  if (!needsUpgrade) return
+
   const stored = await area.get([
     KEY_SCHEMA,
     KEY_SETTINGS,
@@ -311,13 +334,6 @@ export async function ensureSchema(): Promise<void> {
     KEY_AGENTS,
   ])
 
-  // Ship the built-in skills (skill-generator, workflow-generator, plan) and
-  // the built-in supervisor + specialist agents on every bootstrap.
-  await seedBuiltInSkills()
-  await seedBuiltInAgents()
-
-  if (stored[KEY_SCHEMA] === SCHEMA_VERSION) return
-
   // With a storage directory configured, a key missing from browser storage
   // may live in a file that is not readable yet: the handle's permission
   // resets to 'prompt' after an extension reload or browser restart, and a
@@ -327,11 +343,10 @@ export async function ensureSchema(): Promise<void> {
   // configurations were lost). So absent keys are left absent while a
   // directory is configured; browser mode keeps the old seed-everything
   // behavior for fresh installs.
-  const configured = await isStorageDirectoryConfigured()
   const unreadableGap = (key: string): boolean => configured && stored[key] === undefined
 
   const patch: Record<string, unknown> = { [KEY_SCHEMA]: SCHEMA_VERSION }
-  if (!unreadableGap(KEY_SETTINGS)) {
+  if (!skipSettingsNormalization && !unreadableGap(KEY_SETTINGS)) {
     patch[KEY_SETTINGS] = normalizeStoredSettings(stored[KEY_SETTINGS])
   }
   // Seed new collections as empty arrays so reads never need to special-case
@@ -404,7 +419,8 @@ export async function seedBuiltInAgents(): Promise<void> {
 
 /**
  * Whether a settings value is absent or normalizes to the pristine defaults —
- * i.e. it carries no user data and a legacy file may hold the real settings.
+ * i.e. it carries no user data. Used by the schema-11 directory migration to
+ * decide which copy (browser vs. an older `settings.json`) is authoritative.
  */
 const LEGACY_EMPTY_SETTINGS: Settings = {
   ...DEFAULT_SETTINGS,
@@ -414,8 +430,8 @@ const LEGACY_EMPTY_SETTINGS: Settings = {
 
 function isPristineSettings(raw: unknown): boolean {
   if (raw === undefined) return true
-  // Pre-provider records are pristine by definition; they must not stop a
-  // legacy settings file from being adopted.
+  // Pre-provider records are pristine by definition; they must not shadow a
+  // legacy settings file that holds the real providers.
   if (raw && typeof raw === 'object' && !('providers' in (raw as Record<string, unknown>))) {
     return true
   }
@@ -430,22 +446,46 @@ function isPristineSettings(raw: unknown): boolean {
   }
 }
 
-/** Reads settings, normalizing whatever is on disk. */
+/**
+ * Schema-11 upgrade for settings moving from configuration into the chosen
+ * directory.
+ *
+ * Old versions kept `settings` in browser storage; even older ones wrote it to
+ * `settings.json`. Both may exist at upgrade time, so one copy must be declared
+ * authoritative. Returns `true` when the caller must NOT normalize/store
+ * settings itself — in directory mode the file is authoritative, so writing a
+ * browser default (which could be a fabricated one from an unreachable-handle
+ * boot) must never reach the outbox and overwrite a real file.
+ */
+async function migrateSettingsForDirectory(configured: boolean): Promise<boolean> {
+  if (!configured) return false
+  const stored = await chromeLocalArea.get(KEY_SETTINGS)
+  const browserSettings = stored[KEY_SETTINGS]
+  const hasRealBrowserSettings =
+    browserSettings !== undefined && !isPristineSettings(browserSettings)
+  const handle = await getGrantedFsDirectory()
+
+  if (hasRealBrowserSettings) {
+    // The browser copy is what the current install was actually using, so it
+    // wins over any older file. Clearing the parked settings entry FIRST makes a
+    // failure/retry safe: a stale pending value can never resurrect and replay
+    // over the freshly written file.
+    if (handle) await discardPendingValue(KEY_SETTINGS, () => true)
+    await area.set({ [KEY_SETTINGS]: normalizeStoredSettings(browserSettings) })
+  } else {
+    // No real settings in the browser: keep whatever the directory holds (or
+    // leave it absent). Only a pristine pending entry is dropped, so a real
+    // pending write parked by an older build is not lost.
+    await discardPendingValue(KEY_SETTINGS, isPristineSettings)
+    await chromeLocalArea.remove(KEY_SETTINGS)
+  }
+  return true
+}
+
+/** Reads settings, normalizing whatever is in the active store. */
 export async function getSettings(): Promise<Settings> {
   const stored = await area.get(KEY_SETTINGS)
-  let raw = stored[KEY_SETTINGS]
-  if (isPristineSettings(raw)) {
-    // The value in browser storage is absent or a fabricated default while a
-    // legacy file may hold the real settings: versions before the config/data
-    // split migrated `settings` into the directory, and a schema bootstrap
-    // that ran while the directory handle was unavailable wrote defaults over
-    // the gap — which then blocked adoption forever (the read path only
-    // adopts absent keys). Adopting the file also writes it into browser
-    // storage, so the repair sticks.
-    const legacy = await adoptLegacyConfigValue(KEY_SETTINGS)
-    if (legacy !== undefined) raw = legacy
-  }
-  return normalizeStoredSettings(raw)
+  return normalizeStoredSettings(stored[KEY_SETTINGS])
 }
 
 export async function setSettings(patch: Partial<Settings>): Promise<Settings> {

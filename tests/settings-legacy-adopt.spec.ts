@@ -1,20 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ensureSchema, getSettings, normalizeStoredSettings } from '../src/lib/storage'
-import { FsDirectory, resetStorageCache } from '../src/lib/fs-store'
+import { ensureSchema, getSettings, normalizeStoredSettings, setSettings } from '../src/lib/storage'
+import { FsDirectory, resetStorageCache, syncToFiles } from '../src/lib/fs-store'
 import type { ProviderProfile } from '../src/lib/providers'
 
-/**
- * Regression tests for the provider-configuration loss.
- *
- * Versions before the config/data split migrated `settings` (which holds the
- * provider profiles) into the storage directory. A schema bootstrap that ran
- * while the directory handle was unavailable (extension reload / browser
- * restart — the permission resets to 'prompt' and a service worker cannot
- * re-grant) fabricated pristine defaults over the gap; the read path only
- * adopts legacy files for ABSENT keys, so the real providers stayed shadowed
- * forever. `ensureSchema` must not fabricate over the gap, and `getSettings`
- * must adopt the legacy file when the stored value carries no user data.
- */
+/** Regression coverage for settings moving back into the selected directory. */
 
 function makeChromeMock() {
   const store = new Map<string, unknown>()
@@ -89,7 +78,13 @@ function dataDir(node: Extract<Node, { kind: 'dir' }>): Extract<Node, { kind: 'd
   return { kind: 'dir', children: new Map() }
 }
 
-function stubIndexedDb(stored: FakeDir, permission: PermissionState): void {
+function stubIndexedDb(
+  stored: FakeDir,
+  initialPermission: PermissionState,
+): {
+  setPermission: (next: PermissionState) => void
+} {
+  let permission = initialPermission
   const handle = {
     name: 'picked',
     queryPermission: async (): Promise<PermissionState> => permission,
@@ -121,6 +116,11 @@ function stubIndexedDb(stored: FakeDir, permission: PermissionState): void {
       return request
     },
   })
+  return {
+    setPermission(next: PermissionState) {
+      permission = next
+    },
+  }
 }
 
 const PROVIDER: ProviderProfile = {
@@ -130,15 +130,30 @@ const PROVIDER: ProviderProfile = {
   baseUrl: 'https://api.deepseek.com',
   apiKey: 'sk-test',
   model: 'deepseek-chat',
+  headers: { 'X-Test': 'plain-text' },
 }
 
-describe('legacy settings adoption', () => {
+async function readSettingsJson(handle: FakeDir): Promise<Record<string, unknown>> {
+  const text = await new FsDirectory(handle as unknown as FileSystemDirectoryHandle).readText([
+    'settings.json',
+  ])
+  return JSON.parse(text ?? '{}') as Record<string, unknown>
+}
+
+function pendingSettings(chrome: ReturnType<typeof makeChromeMock>): unknown {
+  const outbox = chrome.store.get('fs-outbox') as
+    Record<string, { value: unknown; at: number }> | undefined
+  return outbox?.settings?.value
+}
+
+describe('settings directory migration', () => {
   let chrome: ReturnType<typeof makeChromeMock>
 
   beforeEach(() => {
     chrome = makeChromeMock()
     vi.stubGlobal('chrome', chrome)
     resetStorageCache()
+    chrome.store.set('schemaVersion', 10)
   })
 
   afterEach(() => {
@@ -147,42 +162,7 @@ describe('legacy settings adoption', () => {
     vi.restoreAllMocks()
   })
 
-  it('recovers providers from the legacy file when browser storage holds fabricated defaults', async () => {
-    const { handle, node } = makeFakeRoot()
-    stubIndexedDb(handle, 'granted')
-    // The pre-split design put the real settings into the directory…
-    const fs = new FsDirectory(handle as unknown as FileSystemDirectoryHandle)
-    await fs.writeText(
-      ['settings.json'],
-      JSON.stringify({ providers: [PROVIDER], activeProviderId: 'p1', locale: 'zh' }),
-    )
-    // …and a schema bootstrap that ran while the handle was down fabricated
-    // pristine defaults into browser storage, shadowing the file.
-    chrome.store.set('settings', normalizeStoredSettings(undefined))
-
-    const settings = await getSettings()
-
-    expect(settings.providers).toHaveLength(1)
-    expect(settings.providers[0]?.id).toBe('p1')
-    // The repair sticks: browser storage now holds the adopted value.
-    const adopted = chrome.store.get('settings') as { providers: ProviderProfile[] }
-    expect(adopted.providers).toHaveLength(1)
-    expect(dataDir(node).children.has('settings.json')).toBe(true)
-  })
-
-  it('recovers settings from the legacy file when browser storage has none', async () => {
-    const { handle } = makeFakeRoot()
-    stubIndexedDb(handle, 'granted')
-    const fs = new FsDirectory(handle as unknown as FileSystemDirectoryHandle)
-    await fs.writeText(['settings.json'], JSON.stringify({ providers: [PROVIDER] }))
-
-    const settings = await getSettings()
-
-    expect(settings.providers).toHaveLength(1)
-    expect(chrome.store.has('settings')).toBe(true)
-  })
-
-  it('keeps real browser settings and ignores the legacy file', async () => {
+  it('migrates real browser settings over a legacy file without keeping a browser mirror', async () => {
     const { handle } = makeFakeRoot()
     stubIndexedDb(handle, 'granted')
     const fs = new FsDirectory(handle as unknown as FileSystemDirectoryHandle)
@@ -190,22 +170,120 @@ describe('legacy settings adoption', () => {
       ['settings.json'],
       JSON.stringify({ providers: [{ ...PROVIDER, id: 'old' }] }),
     )
-    const current = { ...normalizeStoredSettings(undefined), providers: [PROVIDER] }
-    chrome.store.set('settings', current)
+    chrome.store.set(
+      'settings',
+      normalizeStoredSettings({
+        providers: [PROVIDER],
+        activeProviderId: 'p1',
+        localAgentToken: 'local-token',
+      }),
+    )
+    chrome.store.set('fs-outbox', {
+      settings: { value: { providers: [{ ...PROVIDER, id: 'pending-old' }] }, at: 1 },
+    })
 
-    const settings = await getSettings()
+    await ensureSchema()
 
-    expect(settings.providers.map((p) => p.id)).toEqual(['p1'])
+    expect(await readSettingsJson(handle)).toMatchObject({
+      providers: [PROVIDER],
+      activeProviderId: 'p1',
+      localAgentToken: 'local-token',
+    })
+    expect(chrome.store.get('schemaVersion')).toBe(11)
+    expect(chrome.store.has('settings')).toBe(false)
+    expect(pendingSettings(chrome)).toBeUndefined()
   })
 
-  it('returns defaults without fabricating while the directory is unreachable', async () => {
+  it('keeps a real legacy file when browser settings are pristine', async () => {
     const { handle } = makeFakeRoot()
-    stubIndexedDb(handle, 'prompt')
+    stubIndexedDb(handle, 'granted')
+    const fs = new FsDirectory(handle as unknown as FileSystemDirectoryHandle)
+    await fs.writeText(['settings.json'], JSON.stringify({ providers: [PROVIDER] }))
+    chrome.store.set('settings', normalizeStoredSettings(undefined))
+    chrome.store.set('fs-outbox', {
+      settings: { value: normalizeStoredSettings(undefined), at: 1 },
+    })
 
-    const settings = await getSettings()
+    await ensureSchema()
 
-    // Defaults are returned without writing anything over the gap.
-    expect(settings.providers).toEqual([])
+    expect(await readSettingsJson(handle)).toMatchObject({ providers: [PROVIDER] })
+    expect((await getSettings()).providers.map((provider) => provider.id)).toEqual(['p1'])
+    expect(chrome.store.has('settings')).toBe(false)
+    expect(pendingSettings(chrome)).toBeUndefined()
+  })
+
+  it('parks real browser settings while unreachable and replays them after regrant', async () => {
+    const { handle, node } = makeFakeRoot()
+    const directory = stubIndexedDb(handle, 'prompt')
+    chrome.store.set('settings', normalizeStoredSettings({ providers: [PROVIDER] }))
+
+    await ensureSchema()
+
+    expect(pendingSettings(chrome)).toMatchObject({ providers: [PROVIDER] })
+    expect(chrome.store.has('settings')).toBe(true)
+    // Nothing reached the directory while it was unreachable.
+    expect(dataDir(node).children.has('settings.json')).toBe(false)
+    expect((await getSettings()).providers.map((provider) => provider.id)).toEqual(['p1'])
+
+    directory.setPermission('granted')
+    await syncToFiles()
+
+    expect(await readSettingsJson(handle)).toMatchObject({ providers: [PROVIDER] })
+    expect(chrome.store.has('settings')).toBe(false)
+    expect(pendingSettings(chrome)).toBeUndefined()
+  })
+
+  it('does not park pristine settings or replay them over a file after regrant', async () => {
+    const { handle } = makeFakeRoot()
+    const directory = stubIndexedDb(handle, 'prompt')
+    const fs = new FsDirectory(handle as unknown as FileSystemDirectoryHandle)
+    await fs.writeText(['settings.json'], JSON.stringify({ providers: [PROVIDER] }))
+    chrome.store.set('settings', normalizeStoredSettings(undefined))
+    chrome.store.set('fs-outbox', {
+      settings: { value: normalizeStoredSettings(undefined), at: 1 },
+    })
+
+    await ensureSchema()
+
+    expect(pendingSettings(chrome)).toBeUndefined()
+    expect(chrome.store.has('settings')).toBe(false)
+    expect(await readSettingsJson(handle)).toMatchObject({ providers: [PROVIDER] })
+
+    directory.setPermission('granted')
+    expect((await getSettings()).providers.map((provider) => provider.id)).toEqual(['p1'])
+    expect(await readSettingsJson(handle)).toMatchObject({ providers: [PROVIDER] })
+  })
+
+  it('does not create a default settings file in an empty configured directory', async () => {
+    const { handle, node } = makeFakeRoot()
+    stubIndexedDb(handle, 'granted')
+    chrome.store.set('settings', normalizeStoredSettings(undefined))
+
+    await ensureSchema()
+
+    expect(dataDir(node).children.has('settings.json')).toBe(false)
+    expect(chrome.store.has('settings')).toBe(false)
+    expect((await getSettings()).providers).toEqual([])
+  })
+
+  it('persists the complete plaintext settings object through setSettings', async () => {
+    const { handle } = makeFakeRoot()
+    stubIndexedDb(handle, 'granted')
+    chrome.store.set('schemaVersion', 11)
+
+    await setSettings({
+      providers: [PROVIDER],
+      activeProviderId: 'p1',
+      localAgentToken: 'local-token',
+      locale: 'zh-CN',
+    })
+
+    expect(await readSettingsJson(handle)).toMatchObject({
+      providers: [PROVIDER],
+      activeProviderId: 'p1',
+      localAgentToken: 'local-token',
+      locale: 'zh-CN',
+    })
     expect(chrome.store.has('settings')).toBe(false)
   })
 })
@@ -217,7 +295,6 @@ describe('ensureSchema over an unreadable directory', () => {
     chrome = makeChromeMock()
     vi.stubGlobal('chrome', chrome)
     resetStorageCache()
-    // Force the bootstrap to run (it early-returns on a matching version).
     chrome.store.set('schemaVersion', 1)
   })
 
@@ -233,24 +310,19 @@ describe('ensureSchema over an unreadable directory', () => {
 
     await ensureSchema()
 
-    // Schema stamped, but no defaults written over the gap…
     expect(chrome.store.get('schemaVersion')).toBeGreaterThan(1)
     expect(chrome.store.has('settings')).toBe(false)
     expect(chrome.store.has('profiles')).toBe(false)
     expect(chrome.store.has('history')).toBe(false)
-    // …and no seeded empty collections parked for the replay, where they
-    // would clobber the real records on file.
     const outbox = (chrome.store.get('fs-outbox') ?? {}) as Record<string, unknown>
+    expect(outbox.settings).toBeUndefined()
     expect(outbox.profiles).toBeUndefined()
     expect(outbox.history).toBeUndefined()
     expect(outbox.passwords).toBeUndefined()
     expect(outbox.conversations).toBeUndefined()
-    // The skills seeding is benign: built-ins are folder files, and the
-    // collection entry only ever flushes additional built-ins.
   })
 
   it('still seeds defaults in browser mode (no directory)', async () => {
-    // No IndexedDB stub → no directory configured.
     await ensureSchema()
 
     expect(chrome.store.has('settings')).toBe(true)

@@ -715,12 +715,11 @@ describe('switching back to browser storage', () => {
     for (const [key, value] of Object.entries(original)) chrome.store.set(key, value)
 
     await syncToFiles()
-    // Content migrated: on disk, and gone from the browser store. Config keys
-    // (`settings`) deliberately STAY in browser storage — the directory holds
-    // user content, not the extension's own configuration.
+    // Content migrated: on disk, and gone from the browser store. Settings are
+    // content too now — the folder holds the complete Settings object.
     expect(dataDir(node).children.has('workflows.json')).toBe(true)
-    expect(chrome.store.has('settings')).toBe(true)
-    expect(dataDir(node).children.has('settings.json')).toBe(false)
+    expect(dataDir(node).children.has('settings.json')).toBe(true)
+    expect(chrome.store.has('settings')).toBe(false)
     expect(chrome.store.has('workflows')).toBe(false)
     expect(chrome.store.has('conv:abc')).toBe(false)
 
@@ -787,10 +786,10 @@ describe('content/config key routing', () => {
     stubGrantedDirectory(handle as FakeDir)
     const area = fileStorageArea()
 
-    await area.set({ settings: { locale: 'zh' } })
+    await area.set({ feishuConfig: { appId: 'cli-test' } })
 
-    expect(chrome.store.get('settings')).toEqual({ locale: 'zh' })
-    expect(dataDir(node).children.has('settings.json')).toBe(false)
+    expect(chrome.store.get('feishuConfig')).toEqual({ appId: 'cli-test' })
+    expect(dataDir(node).children.has('feishuConfig.json')).toBe(false)
 
     // Content keys behave the opposite way: file only, never mirrored.
     await area.set({ workflows: [{ id: 'w1', name: 'Daily' }] })
@@ -804,13 +803,28 @@ describe('content/config key routing', () => {
     // An older version migrated config into the directory; the new design
     // reads config from browser storage, so the file is adopted once.
     const fs = new FsDirectory(handle as FileSystemDirectoryHandle)
-    await fs.writeText(['settings.json'], JSON.stringify({ locale: 'zh' }))
+    await fs.writeText(['feishuConfig.json'], JSON.stringify({ appId: 'cli-legacy' }))
 
     const area = fileStorageArea()
-    const got = await area.get('settings')
+    const got = await area.get('feishuConfig')
 
-    expect(got.settings).toEqual({ locale: 'zh' })
-    expect(chrome.store.get('settings')).toEqual({ locale: 'zh' })
+    expect(got.feishuConfig).toEqual({ appId: 'cli-legacy' })
+    expect(chrome.store.get('feishuConfig')).toEqual({ appId: 'cli-legacy' })
+  })
+
+  it('stores settings in the directory instead of the browser store', async () => {
+    const { handle, node } = makeFakeRoot()
+    stubGrantedDirectory(handle as FakeDir)
+    const area = fileStorageArea()
+
+    await area.set({ settings: { locale: 'zh', localAgentToken: 'token' } })
+
+    const entry = dataDir(node).children.get('settings.json')
+    expect(entry?.kind).toBe('file')
+    if (entry?.kind === 'file') {
+      expect(JSON.parse(entry.content)).toEqual({ locale: 'zh', localAgentToken: 'token' })
+    }
+    expect(chrome.store.has('settings')).toBe(false)
   })
 
   it('parks content writes in the outbox while the directory is unreachable', async () => {
@@ -998,8 +1012,8 @@ describe('changing the storage directory', () => {
     await departingFs.writeText(['workflows.json'], JSON.stringify(workflow))
     await departingFs.writeText(['conversations', 'abc.json'], JSON.stringify(transcript))
     await departingFs.writeText(['checkpoints', 'r1.json'], JSON.stringify(checkpoint))
-    // A legacy config file from an era that migrated config into the folder:
-    // it must not travel — configuration never lives in the folder now.
+    // Settings live in the folder too; the departing copy is the authoritative
+    // one and must travel with the rest of the content.
     await departingFs.writeText(['settings.json'], JSON.stringify({ locale: 'zh' }))
     const skill: Skill = {
       id: 'sk-1',
@@ -1044,10 +1058,31 @@ describe('changing the storage directory', () => {
     const agentsDir = dir.children.get('agents') as Extract<Node, { kind: 'dir' }>
     const agentDir = agentsDir.children.get('Scout') as Extract<Node, { kind: 'dir' }>
     expect((agentDir.children.get('AGENT.md') as FileNode).content).toContain('name: Scout')
-    expect(dir.children.has('settings.json')).toBe(false)
+    expect(dir.children.has('settings.json')).toBe(true)
+    expect(JSON.parse((dir.children.get('settings.json') as FileNode).content)).toEqual({
+      locale: 'zh',
+    })
     // The picked folder is current now.
     expect(await getStorageMode()).toBe('file')
     expect(await getStorageDirectoryName()).toBe('picked')
+  })
+
+  it('prefers an existing settings file over the browser copy on first selection', async () => {
+    // Browser mode → folder. The folder was in use before (it holds a real
+    // settings file), so its copy wins; the browser copy only fills a gap.
+    stubIndexedDb(null)
+    chrome.store.set('settings', { locale: 'en' })
+    const picked = makeFakeRoot()
+    const pickedFs = new FsDirectory(picked.handle as FileSystemDirectoryHandle)
+    await pickedFs.writeText(['settings.json'], JSON.stringify({ locale: 'zh' }))
+    stubDirectoryPicker(picked.handle as FakeDir)
+
+    expect(await pickStorageDirectory()).toBe('file')
+
+    const entry = dataDir(picked.node).children.get('settings.json')
+    expect(entry?.kind).toBe('file')
+    if (entry?.kind === 'file') expect(JSON.parse(entry.content)).toEqual({ locale: 'zh' })
+    expect(chrome.store.has('settings')).toBe(false)
   })
 
   it('merges with content the picked folder already holds', async () => {
@@ -1060,6 +1095,10 @@ describe('changing the storage directory', () => {
         { id: 'w1', updatedAt: 100 },
         { id: 'w2', updatedAt: 100 },
       ]),
+    )
+    await departingFs.writeText(
+      ['settings.json'],
+      JSON.stringify({ locale: 'zh', localAgentToken: 'departing-token' }),
     )
     await departingFs.writeText(
       ['conversations', 'x.json'],
@@ -1099,6 +1138,10 @@ describe('changing the storage directory', () => {
       JSON.stringify([{ role: 'user', content: 'old' }]),
     )
     await pickedFs.writeText(['history.json'], JSON.stringify([{ id: 'h1', at: 10 }]))
+    await pickedFs.writeText(
+      ['settings.json'],
+      JSON.stringify({ locale: 'en', localAgentToken: 'adopted-token' }),
+    )
     await syncSkillsToFiles(
       [
         {
@@ -1135,6 +1178,12 @@ describe('changing the storage directory', () => {
     expect(JSON.parse((dir.children.get('history.json') as FileNode).content)).toEqual([
       { id: 'h1', at: 10 },
     ])
+    // Settings conflict: the departing folder's copy is taken whole — it is the
+    // one the user was actually working in.
+    expect(JSON.parse((dir.children.get('settings.json') as FileNode).content)).toEqual({
+      locale: 'zh',
+      localAgentToken: 'departing-token',
+    })
     // The same skill in both folders: the strictly newer carried copy wins.
     const skillsDir = dir.children.get('skills') as Extract<Node, { kind: 'dir' }>
     const reviewDir = skillsDir.children.get('Review') as Extract<Node, { kind: 'dir' }>

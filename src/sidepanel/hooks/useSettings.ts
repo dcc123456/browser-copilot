@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { sendCommand, type Command } from '../../lib/messages'
 import { normalizeSettingsPayload } from '../../lib/providers'
+import { STORAGE_RECONNECTED_EVENT } from '../../lib/fs-reconnect'
 import { onStoreChanged } from '../../lib/store-events'
 import type { Settings } from '../../lib/types'
 
@@ -57,6 +58,15 @@ export function useSettings(): SettingsStore {
   // worker) wrote settings behind our back; re-read rather than trusting a
   // stale copy.
   useEffect(() => onStoreChanged('settings', () => void load()), [load])
+
+  // A folder that reconnected after being unreachable may hold a newer settings
+  // file than the fallback copy shown meanwhile. No store-change notification is
+  // emitted for that file read, so refresh on the reconnect event too.
+  useEffect(() => {
+    const reload = (): void => void load()
+    window.addEventListener(STORAGE_RECONNECTED_EVENT, reload)
+    return () => window.removeEventListener(STORAGE_RECONNECTED_EVENT, reload)
+  }, [load])
 
   const mutate = useCallback(
     async (command: Command): Promise<Settings | null> => {
