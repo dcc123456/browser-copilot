@@ -34,6 +34,10 @@ server/*.traineddata
 # Local scratch: scripts & data produced during manual testing (never commit)
 tmp/
 
+# Per-developer prettier ignore list (runtime artifacts and pre-existing format
+# drift on this machine). CI runs on a clean checkout and must not rely on it.
+.prettierignore.local
+
 # Logs
 *.log
 npm-debug.log*
