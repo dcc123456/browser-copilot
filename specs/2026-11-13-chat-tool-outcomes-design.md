@@ -58,3 +58,17 @@ supervisor 实际委派 search-expert，子 Agent 实际执行 `open_url`。最�
 `rgb(220, 226, 235)`、背景均为 `rgb(250, 251, 253)`，图标分别为 `✓` / `×`，卡片文本不包含
 `Succeeded` / `Failed`；失败详情可展开，刷新恢复后状态和折叠行为保持。九项断言全部 PASS，
 证据保存在 `tmp/chat-tool-outcomes-probe/`，不进入提交。
+
+## 子 Agent 卡片回插位置修正（追加）
+
+问题：回合结束后的 `restore` 刷新把保留的 `[agent]` 卡片直接追加在恢复条目末尾，而存档 transcript
+以最终回答文本结尾——卡片于是从"回答之前的执行过程"漂移成"回答之后的一排工具条"。
+
+修正（`ChatTab.tsx` 的 `insertDelegatedCards`）：保留的卡片不再 append 到列表尾部，而是回插到
+其原本的轮次位置——最后一个恢复出的父级 `tool` 条目（产生这批卡片的委派调用）之后；若父级工具条目
+已被压缩等原因不存在，则插到最后一段 `assistant` 文本之前。多轮委派时所有卡片合并插在最后一轮
+之后，位置是近似值，但仍保证在最终回答之前。
+
+组件测试（`tests/chat-think-tools.spec.tsx`）：原有用例新增断言——刷新后 `[search-expert]` 卡片
+位于气泡内第二张工具卡（父级 `delegate_to_agent` 之后）、文本顺序在最终回答之前；新增用例覆盖
+无父级工具条目的回退路径。

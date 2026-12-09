@@ -245,6 +245,35 @@ function parseRestoredTool(text: string): { name: string; summary: string } {
 }
 
 /**
+ * Re-inserts delegated sub-agent cards into a restored transcript at their
+ * live position. The parent transcript never stores them, so a post-turn
+ * refresh must not trail them after the final answer: they fed the delegation
+ * round, which is the last restored tool entry. When no tool entry survived
+ * (e.g. compaction dropped it), they go before the last assistant segment so
+ * they still read as progress feeding the answer, not as its aftermath.
+ */
+function insertDelegatedCards(restored: Entry[], delegated: Entry[]): Entry[] {
+  if (delegated.length === 0) return restored
+  let lastToolIndex = -1
+  for (let i = 0; i < restored.length; i += 1) {
+    if (restored[i]!.role === 'tool') lastToolIndex = i
+  }
+  if (lastToolIndex >= 0) {
+    return [
+      ...restored.slice(0, lastToolIndex + 1),
+      ...delegated,
+      ...restored.slice(lastToolIndex + 1),
+    ]
+  }
+  for (let i = restored.length - 1; i >= 0; i -= 1) {
+    if (restored[i]!.role === 'assistant') {
+      return [...restored.slice(0, i), ...delegated, ...restored.slice(i)]
+    }
+  }
+  return [...restored, ...delegated]
+}
+
+/**
  * Adds a card that asks something of the user unless it is already on screen. A
  * turn re-sends the requests it is still blocked on every time a panel resumes
  * it, so one card can legitimately arrive more than once — and two copies of one
@@ -2395,12 +2424,16 @@ export default function ChatTab({ skills, activeSkillId, onSelectSkill, active =
             }
             const preserveDelegatedTools = preserveDelegatedToolsRef.current
             preserveDelegatedToolsRef.current = false
-            setEntries((prev) => [
-              ...restored,
-              ...(preserveDelegatedTools
-                ? prev.filter((entry) => entry.role === 'tool' && entry.toolName?.startsWith('['))
-                : []),
-            ])
+            setEntries((prev) =>
+              preserveDelegatedTools
+                ? insertDelegatedCards(
+                    restored,
+                    prev.filter(
+                      (entry) => entry.role === 'tool' && entry.toolName?.startsWith('['),
+                    ),
+                  )
+                : restored,
+            )
             // A supplement injected while this panel was away announced itself on
             // the connection that had just closed, so reconcile against the
             // transcript instead: the worker's copy contains the note only if it

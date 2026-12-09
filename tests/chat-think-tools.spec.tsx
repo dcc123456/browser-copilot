@@ -277,8 +277,52 @@ describe('assistant turn · reasoning, tools and split replies', () => {
       ) as HTMLDetailsElement
       expect(childCard.textContent).toContain('[search-expert] open_url')
       expect(childCard.open).toBe(false)
-      expect(childCard.closest('[data-role="assistant-turn"]')).toBeTruthy()
+      const turn = childCard.closest('[data-role="assistant-turn"]') as HTMLElement
+      expect(turn).toBeTruthy()
       expect(container.querySelectorAll('details[data-kind="tool"]')).toHaveLength(2)
+      // The card fed the delegation round, so after the refresh it must sit
+      // with the parent tool cards, BEFORE the final answer — not trail it.
+      const cards = [...turn.querySelectorAll('details[data-kind="tool"]')]
+      expect(cards.indexOf(childCard)).toBe(1)
+      expect(turn.textContent!.indexOf('[search-expert] open_url')).toBeLessThan(
+        turn.textContent!.indexOf('done'),
+      )
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      container.remove()
+    }
+  })
+
+  it('places delegated cards before the answer when no parent tool entry survived', async () => {
+    const { container, root } = await renderChat()
+    try {
+      await push({ type: 'tool.start', name: '[search-expert] open_url' })
+      await push({
+        type: 'tool.result',
+        name: '[search-expert] open_url',
+        summary: 'page changed',
+        ok: true,
+      })
+      await push({ type: 'delta', text: 'final answer' })
+      await push({ type: 'done' })
+      await broadcast({ type: 'conversation.ended', conversationId: DEFAULT_CONVERSATION_ID })
+      await push({
+        type: 'restore',
+        running: false,
+        messages: [
+          { role: 'user', text: 'research' },
+          { role: 'assistant', text: 'final answer' },
+        ],
+      })
+
+      const turn = container.querySelector('[data-role="assistant-turn"]') as HTMLElement
+      const card = turn.querySelector('details[data-kind="tool"]') as HTMLDetailsElement
+      expect(card.textContent).toContain('[search-expert] open_url')
+      expect(turn.textContent!.indexOf('[search-expert] open_url')).toBeLessThan(
+        turn.textContent!.indexOf('final answer'),
+      )
     } finally {
       await act(async () => {
         root.unmount()
