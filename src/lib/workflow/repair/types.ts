@@ -38,8 +38,6 @@ export type VerificationFailureType =
   // goal (§5.5)
   | 'GOAL_NOT_ACHIEVED'
   // environment / safety
-  | 'WRONG_ORIGIN'
-  | 'WRONG_PAGE'
   | 'SIDE_EFFECT_UNSAFE'
   // human required (§6.4 Case F)
   | 'AUTH_REQUIRED'
@@ -303,7 +301,6 @@ export interface WorkflowPatchOperation {
     | 'INSERT_NODE'
     | 'REMOVE_NODE'
     | 'REWIRE_EDGE'
-    | 'SET_PAGE_CONTEXT_ORIGIN'
   path?: string
   before?: unknown
   after?: unknown

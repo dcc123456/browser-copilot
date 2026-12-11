@@ -26,7 +26,7 @@ import type { TaskRunLog } from '../scheduler-types'
 import { semanticActionsOfBlock } from './block-capabilities'
 import type { SemanticLocator } from './element-fingerprint'
 import { nodeGoalContractOf } from './node-goal-contract'
-import { originOfUrl, pageContextOf } from './page-context'
+import { originOfUrl } from '../pages'
 import { goalSpecOf, nodeReliabilityOf } from './reliability'
 import {
   isCredentialFieldType,
@@ -178,11 +178,9 @@ function siteKeys(values: readonly string[]): Set<string> {
 
 /** The sites a saved workflow is known to belong to, from persisted facts only. */
 function siteOf(workflow: Workflow): { primary: string[]; secondary: string[] } {
-  const context = pageContextOf(workflow)
   const primary: string[] = []
-  if (context?.origin) primary.push(context.origin)
   if (workflow.settings?.generationOriginUrl) primary.push(workflow.settings.generationOriginUrl)
-  const secondary: string[] = [...(context?.additionalOrigins ?? [])]
+  const secondary: string[] = []
   const pattern = workflow.trigger?.urlPattern
   if (typeof pattern === 'string') secondary.push(pattern)
   return { primary, secondary }

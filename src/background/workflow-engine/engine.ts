@@ -47,11 +47,6 @@ import {
 import type { ConditionBaseline } from './condition-runtime'
 import { provesLandedEffect } from '../../lib/workflow/repair-verification'
 import type { NodeDegradation } from '../../lib/workflow/self-heal'
-import {
-  checkPageContext,
-  navigationDestinationOf,
-  pageContextOf,
-} from '../../lib/workflow/page-context'
 import { ELEMENT_OP_BLOCKS } from '../../lib/workflow/generated-validation'
 import type { DebugStepLine } from '../../lib/workflow/auto-debug-patch'
 import type { ScopeWindow } from '../automation-scope'
@@ -181,13 +176,6 @@ export interface WorkflowRunOptions {
   captureGoalBaseline?: (
     conditions: readonly WorkflowCondition[],
   ) => Promise<ConditionBaseline | undefined>
-  /**
-   * Observes the CURRENT page (url/title) for the page-context guard (§11).
-   * Absent → no guard. Refreshed whenever the automation tab changes.
-   */
-  getPageContext?: () => Promise<
-    import('../../lib/workflow/page-context').CurrentPageContext | undefined
-  >
   /** Override / inject the block-executor map. When omitted, the browser
    * executors are lazy-loaded (they pull the chrome-coupled driver chain);
    * Node-based runners such as the server runner always pass their own map,
@@ -657,7 +645,6 @@ async function runCore(
     evaluateCondition,
     captureConditionBaseline,
     captureGoalBaseline,
-    getPageContext,
     onSubWorkflow,
     requestInput,
     presetInputs,
@@ -674,12 +661,6 @@ async function runCore(
   // executor ctx. Generated-strict runs attach the strict resolve policy to
   // every element op (the kernel refuses ambiguous matches); compat runs get
   // `undefined` and keep the legacy resolver bit for bit.
-  // Page-context guard state (§11): the expected fingerprint is derived ONCE
-  // (generation origin or explicit settings.pageContext); the CURRENT page is
-  // observed lazily and re-observed whenever the automation tab changes.
-  const expectedPageContext = isGeneratedStrict(workflow) ? pageContextOf(workflow) : undefined
-  let pageContextCheckedForTab: number | undefined | 'none' = 'none'
-
   const reliability: WorkflowExecCtx['reliability'] = isGeneratedStrict(workflow)
     ? {
         mode: 'generated-strict',
@@ -1115,33 +1096,6 @@ async function runCore(
     // (login/submit/send/create/delete/pay — classified by idempotencyOf)
     // records WHERE it got to, so a resume can tell "never fired" (safe to
     // re-run) from "fired but unobserved" (must never blind-replay).
-    // Page-context guard (§11): before a strict run touches a page, the
-    // current page must BE the page the workflow was made for. Checked on
-    // the first page-acting node and refreshed whenever the tab changed.
-    const pageActing =
-      ELEMENT_OP_BLOCKS.has(blockId) || blockId === 'open-url' || blockId === 'new-tab'
-    if (
-      expectedPageContext &&
-      getPageContext &&
-      pageActing &&
-      pageContextCheckedForTab !== (targetTabId ?? undefined)
-    ) {
-      // A block that navigates of its own accord is judged on its DESTINATION,
-      // not on the stale current tab — otherwise the first step of a workflow
-      // that opens the grounded site is rejected as "wrong origin".
-      const destination = navigationDestinationOf(blockId, params)
-      const current = destination ? { url: destination } : ((await getPageContext()) ?? {})
-      const verdict = checkPageContext(
-        expectedPageContext,
-        current,
-        destination ? { label: '导航目标' } : {},
-      )
-      if (!verdict.ok) {
-        throw new Error(`${verdict.code}: ${verdict.message}`)
-      }
-      pageContextCheckedForTab = targetTabId ?? undefined
-    }
-
     const unsafeSpec = nodeReliabilityOf(current)
     const unsafe = idempotencyOf(blockId, params, unsafeSpec) === 'unsafe'
     if (unsafe) emitCheckpoint(nodeId, 'ok', 'nodeStarted')
@@ -1201,6 +1155,10 @@ async function runCore(
     const blockTimeoutMs = Math.max(0, Number(current.data['blockTimeout'] ?? 0))
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
+        // Does this node act on a page? The unresolved-input refusal below only
+        // makes sense for blocks that touch one.
+        const pageActing =
+          ELEMENT_OP_BLOCKS.has(blockId) || blockId === 'open-url' || blockId === 'new-tab'
         // An unresolved `{{token}}` must never reach the page. Generation put
         // business DATA there (the keyword it searched, the name it typed), so
         // the literal braces make the page search for "{{keyword}}" — a step

@@ -1,7 +1,7 @@
 /**
  * Workflow failure classification (spec §26, Commit 7).
  *
- * The standard 23-class failure vocabulary shared by the runtime guard and
+ * The standard 22-class failure vocabulary shared by the runtime guard and
  * the repair orchestrator, plus a deterministic classifier. Classification
  * priority (spec §26):
  *
@@ -35,7 +35,6 @@ export type WorkflowFailureType =
   | 'INPUT_REJECTED'
   | 'INVALID_PARAMETER'
   | 'STATE_MISMATCH'
-  | 'PAGE_CONTEXT_MISMATCH'
   | 'POSTCONDITION_FAILED'
   | 'GOAL_NOT_SATISFIED'
   | 'WORKFLOW_GRAPH_INVALID'
@@ -61,7 +60,6 @@ export const WORKFLOW_FAILURE_TYPES: readonly WorkflowFailureType[] = [
   'INPUT_REJECTED',
   'INVALID_PARAMETER',
   'STATE_MISMATCH',
-  'PAGE_CONTEXT_MISMATCH',
   'POSTCONDITION_FAILED',
   'GOAL_NOT_SATISFIED',
   'WORKFLOW_GRAPH_INVALID',
@@ -150,12 +148,6 @@ const TYPE_POLICY: Record<WorkflowFailureType, FailureTypePolicy> = {
     unsafeToRetry: false,
     humanGate: false,
   },
-  PAGE_CONTEXT_MISMATCH: {
-    retryable: false,
-    autoRepairable: true,
-    unsafeToRetry: false,
-    humanGate: false,
-  },
   POSTCONDITION_FAILED: {
     retryable: false,
     autoRepairable: true,
@@ -232,10 +224,6 @@ const MESSAGE_RULES: ReadonlyArray<{ pattern: RegExp; type: WorkflowFailureType 
   {
     pattern: /SIDE_EFFECT_UNKNOWN|side effect.*unknown|副作用结果未知|结果未知.*拒绝自动重放/i,
     type: 'SIDE_EFFECT_UNKNOWN',
-  },
-  {
-    pattern: /\bWRONG_(ORIGIN|PAGE)\b|wrong (origin|page)|不是该工作流的目标站点|页面上下文不匹配/i,
-    type: 'PAGE_CONTEXT_MISMATCH',
   },
   {
     pattern: /\bMFA\b|multi[\s-]?factor|2FA|两步验证|二次验证|验证码(?!.*captcha)/i,
@@ -372,8 +360,8 @@ export function classifyFailure(input: ClassifyFailureInput): ClassifiedFailure 
     return { type: input.code, basis: 'structured-code', policy: TYPE_POLICY[input.code] }
   }
   if (input.code) {
-    // A structured code from the older runner vocabulary (WRONG_ORIGIN,
-    // TARGET_NOT_FOUND …) still beats message-pattern guessing.
+    // A structured code from the older runner vocabulary (TARGET_NOT_FOUND …)
+    // still beats message-pattern guessing.
     const legacy = fromVerificationFailure(input.code)
     if (legacy !== 'UNKNOWN') {
       return { type: legacy, basis: 'structured-code', policy: TYPE_POLICY[legacy] }
@@ -454,9 +442,6 @@ export function fromVerificationFailure(code: string): WorkflowFailureType {
       return 'POSTCONDITION_FAILED'
     case 'GOAL_NOT_ACHIEVED':
       return 'GOAL_NOT_SATISFIED'
-    case 'WRONG_ORIGIN':
-    case 'WRONG_PAGE':
-      return 'PAGE_CONTEXT_MISMATCH'
     case 'SIDE_EFFECT_UNSAFE':
       return 'SIDE_EFFECT_UNKNOWN'
     case 'AUTH_REQUIRED':
@@ -487,8 +472,6 @@ export function fromFailureKind(kind: string): WorkflowFailureType {
       return 'PAGE_NOT_READY'
     case 'page-state':
       return 'STATE_MISMATCH'
-    case 'wrong-origin':
-      return 'PAGE_CONTEXT_MISMATCH'
     case 'navigation':
       return 'NAVIGATION_TIMEOUT'
     case 'side-effect':

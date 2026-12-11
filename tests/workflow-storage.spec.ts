@@ -187,10 +187,6 @@ describe('workflow storage', () => {
           provenance: 'chat-generate',
           reliabilityMode: 'generated-strict',
           generationOriginUrl: 'https://shop.example/cart',
-          pageContext: {
-            origin: 'https://shop.example',
-            additionalOrigins: ['https://github.com'],
-          },
           goalSpec: {
             summary: 'Submit the order',
             successConditions: [{ kind: 'urlContains', value: '/orders' }],
@@ -218,10 +214,6 @@ describe('workflow storage', () => {
       provenance: 'chat-generate',
       reliabilityMode: 'generated-strict',
       generationOriginUrl: 'https://shop.example/cart',
-      pageContext: {
-        origin: 'https://shop.example',
-        additionalOrigins: ['https://github.com'],
-      },
       saveWarnings: ['缺少导航锚点'],
       certificationStatus: 'unverified',
       takeoverOnRun: true,
@@ -241,6 +233,31 @@ describe('workflow storage', () => {
     expect(isGeneratedStrict(got)).toBe(true)
     expect(ambiguityPolicyOf(got)).toBe('score')
     expect(degradeReplayOf(got)).toBe(false)
+  })
+
+  it('drops a legacy target-site allowlist instead of gating on it', async () => {
+    // Workflows saved before 2026-12-11 carry `settings.pageContext`, the
+    // target-site allowlist that used to refuse any run outside its origins.
+    // The guard is gone, so the key must not survive a save either: a whitelist
+    // that quietly kept it would keep a hidden run gate alive.
+    await saveWorkflow(
+      makeWorkflow({
+        id: 'legacy-page-context',
+        settings: {
+          saveLog: false,
+          debugMode: false,
+          notification: false,
+          reuseLastState: false,
+          pageContext: {
+            origin: 'https://shop.example',
+            additionalOrigins: ['https://github.com'],
+          },
+        } as never,
+      }),
+    )
+
+    const got = (await getWorkflow('legacy-page-context'))!
+    expect('pageContext' in got.settings).toBe(false)
   })
 
   it('drops malformed settings keys instead of trusting them', async () => {

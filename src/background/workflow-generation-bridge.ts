@@ -34,7 +34,6 @@ import {
   trialFailed,
   draftGoalGapNotice,
 } from '../lib/workflow/trial-run'
-import type { PageContextFingerprint } from '../lib/workflow/page-context'
 import { intentOf, reliabilityModeOf } from '../lib/workflow/reliability'
 import type { WorkflowGoalSpec, WorkflowReliabilityMode } from '../lib/workflow/reliability'
 import { getWorkflow, saveWorkflow } from '../lib/workflow/storage'
@@ -105,8 +104,6 @@ export interface GenerationWorkflowSummary {
   reliabilityMode: WorkflowReliabilityMode
   provenance?: WorkflowSettings['provenance']
   generationOriginUrl?: string
-  /** The sites this graph may act on, when generation recorded more than one. */
-  pageContext?: PageContextFingerprint
   certificationStatus?: WorkflowSettings['certificationStatus']
   goalSpec?: WorkflowGoalSpec
   /**
@@ -857,7 +854,6 @@ function summarize(workflow: Workflow, saved: boolean): GenerationWorkflowSummar
     reliabilityMode: reliabilityModeOf(workflow),
     ...(settings.provenance ? { provenance: settings.provenance } : {}),
     ...(settings.generationOriginUrl ? { generationOriginUrl: settings.generationOriginUrl } : {}),
-    ...(settings.pageContext ? { pageContext: settings.pageContext } : {}),
     ...(settings.certificationStatus ? { certificationStatus: settings.certificationStatus } : {}),
     ...(settings.seededFrom ? { seededFrom: settings.seededFrom } : {}),
     ...(settings.goalSpec ? { goalSpec: settings.goalSpec } : {}),

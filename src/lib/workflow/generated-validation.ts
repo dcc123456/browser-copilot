@@ -56,8 +56,7 @@ export interface GeneratedValidationReport {
 
 // --- element-bearing blocks (locator layer C) ------------------------------------
 
-/** Blocks that act on or read a page element (also the page-context guard's
- * "this node touches a page" set). */
+/** Blocks that act on or read a page element. */
 export const ELEMENT_OP_BLOCKS: ReadonlySet<string> = new Set<string>([
   'event-click',
   'click',

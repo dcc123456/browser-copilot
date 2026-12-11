@@ -29,7 +29,6 @@ const EXPECTED_KINDS: WorkflowFailureKind[] = [
   'locator-unstable',
   'readiness',
   'page-state',
-  'wrong-origin',
   'navigation',
   'side-effect',
   'goal-verification',
@@ -87,8 +86,6 @@ describe('unified workflow failure taxonomy', () => {
     expect(kindFromFailureCode('TIMEOUT')).toBe('readiness')
     expect(kindFromFailureCode('SIDE_EFFECT_UNSAFE')).toBe('side-effect')
     expect(kindFromFailureCode('TERMINAL_STATE_UNCERTAIN')).toBe('side-effect')
-    expect(kindFromFailureCode('WRONG_ORIGIN')).toBe('wrong-origin')
-    expect(kindFromFailureCode('WRONG_PAGE')).toBe('wrong-origin')
     expect(kindFromFailureCode('VALIDATION_FAILED')).toBe('graph')
     expect(kindFromFailureCode('GOAL_NOT_ACHIEVED')).toBe('goal-verification')
     expect(kindFromFailureCode('POSTCONDITION_FAILED')).toBe('goal-verification')
@@ -110,8 +107,6 @@ describe('unified workflow failure taxonomy', () => {
     expect(kindFromVerificationFailure('PRECONDITION_FAILED')).toBe('page-state')
     expect(kindFromVerificationFailure('POSTCONDITION_FAILED')).toBe('goal-verification')
     expect(kindFromVerificationFailure('GOAL_NOT_ACHIEVED')).toBe('goal-verification')
-    expect(kindFromVerificationFailure('WRONG_ORIGIN')).toBe('wrong-origin')
-    expect(kindFromVerificationFailure('WRONG_PAGE')).toBe('wrong-origin')
     expect(kindFromVerificationFailure('SIDE_EFFECT_UNSAFE')).toBe('side-effect')
     expect(kindFromVerificationFailure('AUTH_REQUIRED')).toBe('environment')
     expect(kindFromVerificationFailure('CAPTCHA_REQUIRED')).toBe('environment')

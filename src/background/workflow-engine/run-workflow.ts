@@ -976,16 +976,6 @@ export async function executeWorkflow(
         captureConditionBaseline(conditions, createDriverConditionProbe(runSignal, scope)),
       captureGoalBaseline: (conditions) =>
         captureGoalBaseline(conditions, createDriverConditionProbe(runSignal, scope)),
-      // Page-context guard (§11): observe the live tab cheaply; the engine
-      // checks it before strict page-acting nodes (first + after tab change).
-      getPageContext: async () => {
-        try {
-          const tab = await resolveAutomationTab(undefined, scope)
-          return tab ? { url: tab.url ?? '' } : undefined
-        } catch {
-          return undefined
-        }
-      },
       loopElementCounter: (selector, signal) => countElements(selector, signal, scope),
       // Each iteration of a `loop-elements` body needs its own element; the
       // body references it as `{{loopElementSelector}}`.

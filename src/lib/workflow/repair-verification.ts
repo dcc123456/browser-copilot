@@ -140,10 +140,6 @@ export function urlHoldsByConstruction(workflow: Workflow, condition: WorkflowCo
   if (typeof settings?.['generationOriginUrl'] === 'string') {
     haystacks.push(settings['generationOriginUrl'] as string)
   }
-  const context = settings?.['pageContext'] as
-    { origin?: string; additionalOrigins?: string[] } | undefined
-  if (typeof context?.origin === 'string') haystacks.push(context.origin)
-  haystacks.push(...(context?.additionalOrigins ?? []))
   return haystacks.some((text) => text.toLowerCase().includes(needle))
 }
 

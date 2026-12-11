@@ -73,18 +73,6 @@ const TABLE: readonly ClassifierRow[] = [
     retryable: true,
   },
   {
-    match: [/WRONG_ORIGIN|wrong origin|不同源/i],
-    type: 'WRONG_ORIGIN',
-    source: 'EXECUTOR',
-    retryable: false,
-  },
-  {
-    match: [/WRONG_PAGE|wrong page/i],
-    type: 'WRONG_PAGE',
-    source: 'EXECUTOR',
-    retryable: false,
-  },
-  {
     match: [/PRECONDITION_FAILED/i],
     type: 'PRECONDITION_FAILED',
     source: 'CONTRACT',

@@ -361,18 +361,14 @@ describe('generateWorkflowUnattended', () => {
       workflow: savedWorkflow({
         settings: {
           ...savedWorkflow().settings,
-          pageContext: {
-            origin: 'https://creator.xiaohongshu.com',
-            additionalOrigins: ['https://github.com'],
-          },
           trialRun: {
             outcome: 'failed',
             at: 1,
             full: false,
             coveredSteps: 1,
             totalSteps: 22,
-            failureCode: 'WRONG_ORIGIN',
-            reason: '导航目标（https://github.com）不是该工作流的目标站点',
+            failureCode: 'LOCATOR_NOT_FOUND',
+            reason: '定位没有命中任何元素',
           } as never,
         },
       }),
@@ -387,12 +383,8 @@ describe('generateWorkflowUnattended', () => {
     expect(out.workflow).toMatchObject({
       saved: true,
       verified: false,
-      pageContext: {
-        origin: 'https://creator.xiaohongshu.com',
-        additionalOrigins: ['https://github.com'],
-      },
     })
-    expect(out.workflow?.verification).toContain('failed WRONG_ORIGIN')
+    expect(out.workflow?.verification).toContain('failed LOCATOR_NOT_FOUND')
     expect(out.workflow?.verification).toContain('1/22')
   })
 

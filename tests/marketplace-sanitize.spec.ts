@@ -35,7 +35,6 @@ function makeWorkflow(overrides: Partial<Workflow> = {}): Workflow {
       notification: true,
       reuseLastState: true,
       defaultWaitMs: 5000,
-      pageContext: { origin: 'https://shop.example' },
       goalVerification: { level: 'L3', certified: true, reason: 'ok', unmet: [] },
       trialRun: false,
     },

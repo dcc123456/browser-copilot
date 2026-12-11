@@ -299,10 +299,12 @@ const R09: ReliabilityScenario = {
 
 const R10: ReliabilityScenario = {
   id: 'R10',
-  title: 'wrong origin：在错误站点上运行',
+  title: 'wrong origin：在错误站点上运行（站点门已移除）',
   description:
-    '工作流生成于 admin.example，却在 shop.example 的页面上运行。compat 只会报' +
-    '“元素未找到”（误导）；generated-strict 必须在执行任何动作前报 WRONG_ORIGIN。',
+    '工作流生成于 admin.example，却在 shop.example 的页面上运行。R10 曾要求 generated-strict ' +
+    '在执行任何动作前报 WRONG_ORIGIN（目标站点白名单）。2026-12-11 该白名单被移除后，站点不再' +
+    '是一道运行门：strict 与 compat 一样走普通定位失败（元素未找到），场景只保留“错误站点上不崩、' +
+    '如实报告失败”这一行为证据。',
   graph: {
     nodes: [node('t', 'trigger'), node('click', 'click', { selector: '#admin-menu' })],
     edges: [edge('t', 'click')],
@@ -313,7 +315,7 @@ const R10: ReliabilityScenario = {
       { tag: 'button', id: 'other', name: '商店按钮', role: 'button' },
     ]),
   baseline: { outcome: 'failed', errorContains: ['元素未找到'] },
-  target: { outcome: 'failed', errorContains: ['WRONG_ORIGIN'] },
+  target: { outcome: 'failed', errorContains: ['元素未找到'] },
 }
 
 /** The ten scenarios, in spec order. */

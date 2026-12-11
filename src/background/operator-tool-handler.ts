@@ -86,7 +86,6 @@ import type { Workflow, WorkflowNode } from '../lib/workflow/types'
 import type { TrialRunRecord } from '../lib/workflow/trial-run'
 import { trialCertifies, trialFailed, draftGoalGapNotice } from '../lib/workflow/trial-run'
 import type { WorkflowGoalVerification } from '../lib/workflow/goal-verification-record'
-import { recordedPageContext } from '../lib/workflow/page-context'
 import { withTrialRecord } from './workflow-engine/repair/generation-trial'
 import type { TrialRunner } from './workflow-engine/repair/generation-trial'
 import { DEFAULT_GOAL_SETTLE_MS, verifyWorkflowGoal } from './workflow-engine/goal-verification'
@@ -764,12 +763,9 @@ export async function composeWorkflowFromDraft(
     // Keep the machine-readable goal on the trigger so later edits stay in sync.
     triggerHead.data['goalSpec'] = goalSpec
   }
-  // The sites this generation actually acted on. A goal that spans origins —
-  // read a document on one, publish on another — produces a graph whose own
-  // first step would be refused by the page-context guard if the anchor stayed
-  // single-site, which is how a cross-site graph came to fail its pre-save
-  // verification in 6ms without executing a step.
-  const recordedContext = recordedPageContext(draft.originUrl, draft.actedOrigins)
+  // The page this generation acted on, as a recorded fact (not a run gate). It
+  // feeds the unanchored-page warning, the run-start hint and the save-time
+  // new-tab anchor.
   let workflow: Workflow = {
     id: newId(),
     name,
@@ -782,7 +778,6 @@ export async function composeWorkflowFromDraft(
       reuseLastState: false,
       provenance: draft.source === 'chat-generate' ? 'chat-generate' : 'chat-history',
       ...(draft.originUrl ? { generationOriginUrl: draft.originUrl } : {}),
-      ...(recordedContext ? { pageContext: recordedContext } : {}),
       // The reliability contract's goal: the prepared goal, grounded to what the
       // graph can actually VERIFY, or derived from its node postconditions. A
       // graph without postconditions derives none — the generated validator then

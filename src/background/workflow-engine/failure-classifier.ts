@@ -2,8 +2,7 @@
  * The failure classifier — one failed step in, one structured verdict out
  * (spec §10, Phase 7).
  *
- * PRIORITY (why this order): page-context first (a wrong origin makes every
- * locator answer meaningless), then safety (unsafe side effects with uncertain
+ * PRIORITY (why this order): safety first (unsafe side effects with uncertain
  * terminal state are never auto-repaired), then goal (L3 says the business
  * result failed), then the runtime contracts (readiness/conditions), then
  * locator, then legacy text codes. `classifyFailureMessage` (lib, pure) does

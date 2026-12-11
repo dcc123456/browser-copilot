@@ -20,7 +20,7 @@
 import type { FailureCode } from './failure-code'
 import type { VerificationFailureType } from './repair/types'
 
-/** The 16-class failure vocabulary shared across the workflow lifecycle. */
+/** The 15-class failure vocabulary shared across the workflow lifecycle. */
 export type WorkflowFailureKind =
   | 'intent'
   | 'planning'
@@ -31,7 +31,6 @@ export type WorkflowFailureKind =
   | 'locator-unstable'
   | 'readiness'
   | 'page-state'
-  | 'wrong-origin'
   | 'navigation'
   | 'side-effect'
   | 'goal-verification'
@@ -50,7 +49,6 @@ export const FAILURE_KINDS: readonly WorkflowFailureKind[] = [
   'locator-unstable',
   'readiness',
   'page-state',
-  'wrong-origin',
   'navigation',
   'side-effect',
   'goal-verification',
@@ -96,7 +94,6 @@ const KIND_POLICY: Record<WorkflowFailureKind, KindPolicy> = {
   'locator-unstable': { retryable: false, repairable: true, unsafeToRetry: false },
   readiness: { retryable: true, repairable: true, unsafeToRetry: false },
   'page-state': { retryable: true, repairable: true, unsafeToRetry: false },
-  'wrong-origin': { retryable: false, repairable: true, unsafeToRetry: false },
   navigation: { retryable: true, repairable: true, unsafeToRetry: false },
   'side-effect': { retryable: false, repairable: false, unsafeToRetry: true },
   'goal-verification': { retryable: false, repairable: true, unsafeToRetry: true },
@@ -152,8 +149,6 @@ const FROM_FAILURE_CODE: Record<FailureCode, WorkflowFailureKind> = {
   GOAL_NOT_ACHIEVED: 'goal-verification',
   SIDE_EFFECT_UNSAFE: 'side-effect',
   TERMINAL_STATE_UNCERTAIN: 'side-effect',
-  WRONG_ORIGIN: 'wrong-origin',
-  WRONG_PAGE: 'wrong-origin',
   VALIDATION_FAILED: 'graph',
   UPLOAD_FILE_FAILED: 'graph',
   UPLOAD_NO_MATCHING_FILE: 'environment',
@@ -185,8 +180,6 @@ const FROM_VERIFICATION_FAILURE: Record<VerificationFailureType, WorkflowFailure
   PRECONDITION_FAILED: 'page-state',
   POSTCONDITION_FAILED: 'goal-verification',
   GOAL_NOT_ACHIEVED: 'goal-verification',
-  WRONG_ORIGIN: 'wrong-origin',
-  WRONG_PAGE: 'wrong-origin',
   SIDE_EFFECT_UNSAFE: 'side-effect',
   AUTH_REQUIRED: 'environment',
   CAPTCHA_REQUIRED: 'environment',

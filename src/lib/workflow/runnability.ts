@@ -37,8 +37,16 @@ const WAIT_BLOCK_IDS: readonly string[] = [
   'element-scroll',
 ]
 
-/** Blocks that establish WHICH page the graph works on by opening one. */
-const NAVIGATION_BLOCK_IDS: readonly string[] = ['new-tab', 'new-window']
+/**
+ * Blocks that establish WHICH page the graph works on by opening one.
+ * `open-url` is the legacy id some imported graphs still carry.
+ */
+const NAVIGATION_BLOCK_IDS: readonly string[] = ['new-tab', 'new-window', 'open-url']
+
+/** Is this a block that opens a page of its own accord before acting on one? */
+export function isNavigationBlock(blockId: string): boolean {
+  return NAVIGATION_BLOCK_IDS.includes(blockId)
+}
 
 /**
  * Window persisted on a block that had none. It must match the run-time

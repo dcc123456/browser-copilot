@@ -234,7 +234,7 @@ describe('floors and cross-site safety (E2)', () => {
   })
   const noSiteRecorded = workflow({
     name: '无站点记录',
-    settings: { generationOriginUrl: undefined, pageContext: undefined },
+    settings: { generationOriginUrl: undefined },
   })
 
   it('refuses a same-shape task on a different site without a strong text match', () => {

@@ -25,9 +25,6 @@ export type FailureCode =
   // side effects (§5/§9)
   | 'SIDE_EFFECT_UNSAFE'
   | 'TERMINAL_STATE_UNCERTAIN'
-  // page context (§11)
-  | 'WRONG_ORIGIN'
-  | 'WRONG_PAGE'
   // static validation (Phase 6)
   | 'VALIDATION_FAILED'
   // file upload (spec §16)
@@ -67,14 +64,6 @@ export interface FailureClassification {
 /** The priority-ordered classification table — first prefix match wins. */
 export const FAILURE_TABLE: ReadonlyArray<FailureClassification & { prefixes: readonly string[] }> =
   [
-    {
-      prefixes: ['WRONG_ORIGIN', 'WRONG_PAGE'],
-      code: 'WRONG_ORIGIN',
-      category: 'environment',
-      recoverable: false,
-      aiRepairable: false,
-      hint: '当前页面不是该步骤期望的站点或页面，先导航到正确页面。',
-    },
     {
       prefixes: ['LOCATOR_AMBIGUOUS'],
       code: 'LOCATOR_AMBIGUOUS',
@@ -287,8 +276,6 @@ export const FAILURE_CODES: readonly FailureCode[] = [
   'GOAL_NOT_ACHIEVED',
   'SIDE_EFFECT_UNSAFE',
   'TERMINAL_STATE_UNCERTAIN',
-  'WRONG_ORIGIN',
-  'WRONG_PAGE',
   'VALIDATION_FAILED',
   'UPLOAD_FILE_FAILED',
   'UPLOAD_NO_MATCHING_FILE',

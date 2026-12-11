@@ -84,6 +84,15 @@ export function collapseDoubledScheme(url: string): string {
   }
 }
 
+/** Origin of a URL string, '' when unparseable. */
+export function originOfUrl(url: string): string {
+  try {
+    return new URL(url).origin
+  } catch {
+    return ''
+  }
+}
+
 /** True when this URL is an ordinary http(s) page the assistant can read. */
 export function isInjectablePage(url: string | undefined): boolean {
   if (!url) return false
