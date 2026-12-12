@@ -2053,8 +2053,16 @@ export default function ChatTab({ skills, activeSkillId, onSelectSkill, active =
     () => (workflowPrompt ? validateWorkflowForRun(workflowPrompt.workflow) : null),
     [workflowPrompt],
   )
-  /** Last reuseable-step count we already asked about per conversation. */
+  /**
+   * Action-node count the save card was already offered for IN THE CURRENT
+   * TURN, per conversation. It only dedupes repeated `done` events of one turn,
+   * so every new turn clears it: a Skip, a Save or a closed popup must not
+   * silence the card for the rest of the conversation.
+   */
   const promptedRef = useRef<Record<string, number>>({})
+  const clearSavePromptGate = (convId: string): void => {
+    delete promptedRef.current[convId]
+  }
   /**
    * One-line explanation shown when a workflow-generation turn produced nothing
    * worth saving.
@@ -2172,6 +2180,8 @@ export default function ChatTab({ skills, activeSkillId, onSelectSkill, active =
         clearSavePreparing(convId)
         return
       }
+      // Per-turn dedupe only: a repeated `done` for the same turn must not
+      // materialize a second card (the gate is cleared on every new turn).
       if ((promptedRef.current[convId] ?? 0) >= steps) {
         closeGenerationLoading(convId)
         clearSavePreparing(convId)
@@ -3252,6 +3262,7 @@ export default function ChatTab({ skills, activeSkillId, onSelectSkill, active =
     // dialog for the whole task — stage spinner plus the live generation log.
     // When the turn settles, the save card takes over as the popup.
     if (modeRef.current === 'workflow') {
+      clearSavePromptGate(conversationId)
       generationLogsRef.current = [outgoing.slice(0, 200)]
       modalOpenedForRef.current = null
       setSaveCardModalOpen(false)
@@ -3365,6 +3376,7 @@ export default function ChatTab({ skills, activeSkillId, onSelectSkill, active =
     setValidationDetail(null)
     setValidationWorkflow(null)
     if (modeRef.current === 'workflow') {
+      clearSavePromptGate(conversationId)
       generationLogsRef.current = [outgoing.slice(0, 200)]
       modalOpenedForRef.current = null
       setSaveCardModalOpen(false)
