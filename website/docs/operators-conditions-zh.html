@@ -547,6 +547,14 @@
                 条件行可以用运算符比较两侧的值（<code>Equals</code>、<code>Contains</code>、大小比较、正则等），也可以是独立判断：元素存在
                 / 不存在 / 可见、数据存在、代码片段。插值之后，元素判断在当前页面上执行。
               </li>
+              <li>
+                比较条件的左右两侧都可以选择<strong>变量</strong>。输入不带
+                <code>{{...}}</code>
+                的变量名或路径（<code>a</code>、<code>user.name</code>、<code>rows[0].value</code>），输入框会建议上游变量名。例如可以让变量
+                <code>a</code> 等于普通值 <code>是</code>，也可以让变量 <code>a</code> 等于变量
+                <code>b</code>。已有工作流仍可继续在<strong>值</strong>操作数中使用
+                <code>{{a}}</code>。
+              </li>
             </ul>
           </section>
           <section data-operator="element-exists">
@@ -695,6 +703,9 @@
             <ul>
               <li>
                 第一次判断就不成立时循环体一次也不执行，运行直接从 <strong>end</strong> 继续。
+              </li>
+              <li>
+                每轮开始前都会重新读取变量操作数，因此循环体修改变量后，下一次条件判断会使用新值。
               </li>
               <li>
                 循环最多 1,000

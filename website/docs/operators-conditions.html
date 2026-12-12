@@ -571,6 +571,15 @@
                 exists / not exists / visible, data exists, or a code snippet. Element checks run
                 against the current page after interpolation.
               </li>
+              <li>
+                Either side of a comparison can be a <strong>Variable</strong>. Enter its bare name
+                or path (<code>a</code>, <code>user.name</code>, <code>rows[0].value</code>),
+                without <code>{{...}}</code>; upstream variable names appear as input suggestions.
+                For example, variable <code>a</code> can equal the value <code>是</code>, or
+                variable <code>a</code> can equal variable <code>b</code>. A
+                <strong>Value</strong> operand with <code>{{a}}</code> remains supported for
+                existing workflows.
+              </li>
             </ul>
           </section>
           <section data-operator="element-exists">
@@ -736,6 +745,10 @@
               <li>
                 A false first check means zero iterations and the run continues on
                 <strong>end</strong>.
+              </li>
+              <li>
+                Variable operands are read again before every iteration, so changes made by the loop
+                body affect the next condition check.
               </li>
               <li>
                 The loop is capped at 1,000 iterations. After the 1,001st iteration the run fails
