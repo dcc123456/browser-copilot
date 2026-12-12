@@ -167,7 +167,7 @@ When a block accepts a file path, it is **relative** to the download folder, not
 
 ### Spreadsheets
 
-[Parse Excel](operators-data.md#operator-parse-excel) reads `.xlsx` or `.csv` from a user-picked file, a variable held by an earlier step, or a relative path in the download folder. With a header row it produces objects keyed by column name plus the raw two-dimensional array.
+[Parse Excel](operators-data.md#operator-parse-excel) reads `.xlsx` or `.csv` from a user-picked file, a variable held by an earlier step, or a relative path in the download folder. It handles a header spread over several rows (merged cells included) and produces objects keyed by column name plus the raw two-dimensional array.
 
 ## Secrets
 

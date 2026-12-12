@@ -167,7 +167,7 @@
 
 ### 电子表格
 
-[解析 Excel](operators-data.zh-CN.md#operator-parse-excel) 从用户选择的文件、前面步骤保存在变量里的文件，或下载目录中的相对路径读取 `.xlsx` / `.csv`。存在表头行时会产出按列名索引的对象数组，同时保留原始二维数组。
+[解析 Excel](operators-data.zh-CN.md#operator-parse-excel) 从用户选择的文件、前面步骤保存在变量里的文件，或下载目录中的相对路径读取 `.xlsx` / `.csv`。表头可以跨多行（含合并单元格），产出按列名索引的对象数组，同时保留原始二维数组。
 
 ## 凭证
 

@@ -293,15 +293,18 @@ Reads an `.xlsx` or `.csv` spreadsheet into row objects plus the raw cell grid. 
 
 ### Settings
 
-| Field                            | Type     | Default            | Notes                                                                                                                                                                                     |
-| -------------------------------- | -------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Spreadsheet source               | Select   | `user-select`      | `User picks a file`, `File from an earlier step`, or `Specific file path`.                                                                                                                |
-| File path in the download folder | Text     | —                  | For `file-path`. Relative to the configured download folder or the internal downloads folder; subfolders allowed, `{{variables}}` interpolated. **Browse downloads** lists what is there. |
-| Variable holding the file        | Text     | —                  | For `workflow-file`. Must hold exactly one spreadsheet artifact or data URL produced by an earlier block.                                                                                 |
-| Worksheet name                   | Text     | —                  | Exact sheet name; empty means the first sheet. Applies to `.xlsx` only.                                                                                                                   |
-| First row is the header          | Checkbox | On                 | Turn the first row into object keys. The raw array keeps that row either way.                                                                                                             |
-| Object rows variable             | Text     | `lastExcelRows`    | Receives an array of objects, one per data row.                                                                                                                                           |
-| Raw rows variable                | Text     | `lastExcelRawRows` | Receives the two-dimensional array of typed cells, header row included.                                                                                                                   |
+| Field                            | Type     | Default             | Notes                                                                                                                                                                                              |
+| -------------------------------- | -------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Spreadsheet source               | Select   | `user-select`       | `User picks a file`, `File from an earlier step`, or `Specific file path`.                                                                                                                         |
+| File path in the download folder | Text     | —                   | For `file-path`. Relative to the configured download folder or the internal downloads folder; subfolders allowed, `{{variables}}` interpolated. **Browse downloads** lists what is there.          |
+| Variable holding the file        | Text     | —                   | For `workflow-file`. Must hold exactly one spreadsheet artifact or data URL produced by an earlier block.                                                                                          |
+| Worksheet name                   | Text     | —                   | Exact sheet name; empty means the first sheet. Applies to `.xlsx` only.                                                                                                                            |
+| First row is the header          | Checkbox | On                  | Turn the header rows into object keys. The raw array keeps them either way.                                                                                                                        |
+| Header rows                      | Number   | `1`                 | Rows that together name each column (1–10). Merged header cells are expanded and a blank cell inherits the level above, so a stacked header still yields one key per column.                       |
+| Key style                        | Select   | Full path per level | `Full path per level` joins every level (`收入项/固定工资/基本工资`); `Innermost level only` keeps the last level and gains ancestors on a collision; `Nested objects` emits one object per level. |
+| Key separator                    | Text     | `/`                 | Joins the levels of one key. Hidden for `Nested objects`.                                                                                                                                          |
+| Object rows variable             | Text     | `lastExcelRows`     | Receives an array of objects, one per data row.                                                                                                                                                    |
+| Raw rows variable                | Text     | `lastExcelRawRows`  | Receives the two-dimensional array of typed cells, header row included.                                                                                                                            |
 
 ### Outputs
 
@@ -313,6 +316,8 @@ Reads an `.xlsx` or `.csv` spreadsheet into row objects plus the raw cell grid. 
 ### Browser Copilot notes
 
 - `user-select` opens a file picker during the run, so someone must be present. Unattended runs should use a relative path or a file from an earlier step.
+- A **Specific file path** miss names its cause instead of only saying "not found": no folder configured in Settings, a folder whose permission the browser revoked, a relative path that does not exist (same-named files elsewhere in the folder are listed, never guessed), or a download that has not finished — the read is retried for up to 10 seconds.
+- With **Header rows** above 1 the header levels are read top-down per column: blanks inherit the level above, and a repeated level is collapsed, so a parent written once or merged across columns still reaches each column it covers. Keys stay unique — a collision gains its parent level, then a numeric suffix.
 - With **First row is the header** off, keys are `column1`, `column2`, and so on. Empty header cells get the same generated names, and duplicate names get a `_2`, `_3` suffix so no cell is lost.
 - Cells are typed: numbers become numbers, date-formatted cells become ISO strings, booleans become booleans, and empty cells become `null`. Fully blank rows are dropped and trailing blank cells are trimmed.
 - `.xlsx` is read from its OOXML parts directly, so no spreadsheet library is needed; shared strings, inline strings, styles, one worksheet, and the workbook relationships are supported. `.csv` reads RFC-4180 quoting and detects `,`, `;`, or tab separators, with or without a BOM.

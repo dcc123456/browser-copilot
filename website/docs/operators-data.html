@@ -1332,8 +1332,35 @@
                     <td>Checkbox</td>
                     <td>On</td>
                     <td>
-                      Turn the first row into object keys. The raw array keeps that row either way.
+                      Turn the header rows into object keys. The raw array keeps them either way.
                     </td>
+                  </tr>
+                  <tr>
+                    <td>Header rows</td>
+                    <td>Number</td>
+                    <td><code>1</code></td>
+                    <td>
+                      Rows that together name each column (1–10). Merged header cells are expanded
+                      and a blank cell inherits the level above, so a stacked header still yields
+                      one key per column.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Key style</td>
+                    <td>Select</td>
+                    <td>Full path per level</td>
+                    <td>
+                      <code>Full path per level</code> joins every level
+                      (<code>收入项/固定工资/基本工资</code>);
+                      <code>Innermost level only</code> keeps the last level and gains ancestors on
+                      a collision; <code>Nested objects</code> emits one object per level.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Key separator</td>
+                    <td>Text</td>
+                    <td><code>/</code></td>
+                    <td>Joins the levels of one key. Hidden for <code>Nested objects</code>.</td>
                   </tr>
                   <tr>
                     <td>Object rows variable</td>
@@ -1373,6 +1400,19 @@
               <li>
                 <code>user-select</code> opens a file picker during the run, so someone must be
                 present. Unattended runs should use a relative path or a file from an earlier step.
+              </li>
+              <li>
+                A <strong>Specific file path</strong> miss names its cause instead of only saying
+                &quot;not found&quot;: no folder configured in Settings, a folder whose permission
+                the browser revoked, a relative path that does not exist (same-named files elsewhere
+                in the folder are listed, never guessed), or a download that has not finished — the
+                read is retried for up to 10 seconds.
+              </li>
+              <li>
+                With <strong>Header rows</strong> above 1 the header levels are read top-down per
+                column: blanks inherit the level above, and a repeated level is collapsed, so a
+                parent written once or merged across columns still reaches each column it covers.
+                Keys stay unique — a collision gains its parent level, then a numeric suffix.
               </li>
               <li>
                 With <strong>First row is the header</strong> off, keys are <code>column1</code>,

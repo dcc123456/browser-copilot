@@ -713,6 +713,11 @@
               the trigger, using the current page state.
             </li>
             <li>
+              <strong>Run this block only</strong> executes just the selected node and stops there,
+              for checking one step against the current page without replaying the rest of the
+              workflow. It does not change certification or the first-run health metric.
+            </li>
+            <li>
               <strong>Resume</strong> on a failed workflow card re-runs from the step after the last
               clean checkpoint, so an already-completed login or submit is not repeated.
             </li>
@@ -821,8 +826,9 @@
           <p>
             <a href="operators-data.html#operator-parse-excel">Parse Excel</a> reads
             <code>.xlsx</code> or <code>.csv</code> from a user-picked file, a variable held by an
-            earlier step, or a relative path in the download folder. With a header row it produces
-            objects keyed by column name plus the raw two-dimensional array.
+            earlier step, or a relative path in the download folder. It handles a header spread over
+            several rows (merged cells included) and produces objects keyed by column name plus the
+            raw two-dimensional array.
           </p>
           <h2 id="secrets">Secrets</h2>
           <p>
