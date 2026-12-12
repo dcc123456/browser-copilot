@@ -108,6 +108,13 @@ import {
   newEdge,
   pruneRemovedPortEdges,
 } from './flow/connections'
+import {
+  clipboardTranslate,
+  nodeClipboardPayload,
+  pasteNodeClipboard,
+  readNodeClipboard,
+  writeNodeClipboard,
+} from './flow/node-clipboard'
 import Sidebar, { loadWidth } from './sidebar/Sidebar'
 import BlockPalette from './sidebar/BlockPalette'
 import WorkflowSidebarHeader from './sidebar/WorkflowSidebarHeader'
@@ -830,6 +837,102 @@ export default function EditorApp() {
     [pushHistory, toast, t],
   )
 
+  /**
+   * Put the hovered node — or the whole selection, for Ctrl/Cmd+C — on the
+   * editor's shared block clipboard.
+   *
+   * The carrier is chrome.storage, not memory: every editor is its own popup
+   * window, so an in-panel clipboard would be exactly as wide as the panel.
+   * Only connections that live entirely inside the copy travel with it, so a
+   * chain pasted in another window is still a chain (see flow/node-clipboard).
+   */
+  const copyNode = useCallback(
+    async (id?: string): Promise<void> => {
+      const picked = id ? nodes.filter((n) => n.id === id) : nodes.filter((n) => n.selected)
+      if (picked.length === 0) return
+      const pickedIds = new Set(picked.map((n) => n.id))
+      const payload = nodeClipboardPayload(
+        picked.map((n) => ({
+          id: n.id,
+          position: n.position,
+          fields: canvasFieldsOf(toWorkflowNode(n)),
+        })),
+        edges.filter((e) => pickedIds.has(e.source) && pickedIds.has(e.target)),
+      )
+      try {
+        await writeNodeClipboard(payload)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        toast.show(`${t('nodeCopyFailed')}: ${msg}`, 'error')
+        return
+      }
+      toast.show(
+        picked.length > 1
+          ? t('nodeCopiedMany').replace('{count}', String(picked.length))
+          : t('nodeCopied'),
+        'ok',
+      )
+    },
+    [nodes, edges, toast, t],
+  )
+
+  /**
+   * Paste the shared block clipboard HERE: fresh ids, the copied connections
+   * re-pointed at them, and the cluster centred in this window's viewport (the
+   * source coordinates belong to the other workflow's layout). The pasted nodes
+   * stay selected so one drag nudges the whole cluster.
+   */
+  const pasteClipboard = useCallback(async (): Promise<void> => {
+    let payload = null
+    try {
+      payload = await readNodeClipboard()
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      toast.show(`${t('nodePasteFailed')}: ${msg}`, 'error')
+      return
+    }
+    if (!payload) {
+      toast.show(t('nodePasteEmpty'), 'info')
+      return
+    }
+    // Centring uses the copied positions: the pasted nodes are not on this canvas
+    // yet, so React Flow has measured nothing for them.
+    const rect = document.querySelector('.react-flow')?.getBoundingClientRect()
+    const visible = rect
+      ? {
+          x: (rect.width - (paletteOpen ? paletteWidth : 0)) / 2,
+          y: rect.height / 2,
+        }
+      : null
+    const viewCentre = visible
+      ? reactFlow.screenToFlowPosition(visible)
+      : // No measured canvas (detached render): fall back to the viewport centre.
+        (() => {
+          const { x, y, zoom } = reactFlow.getViewport()
+          return { x: -x / zoom, y: -y / zoom }
+        })()
+    const translate = clipboardTranslate(payload.nodes, viewCentre)
+    const pasted = pasteNodeClipboard(payload, newId, translate)
+    const added = pasted.nodes.map((n) => ({ ...toFlowNode(n), selected: true }))
+    pushHistory()
+    setNodes((nds) => [...nds.map((n) => (n.selected ? { ...n, selected: false } : n)), ...added])
+    // newEdge owns the id and the custom renderer; the copied line styling rides
+    // in edge.data, which is where CustomEdge reads it.
+    setEdges((eds) => [
+      ...eds,
+      ...pasted.edges.map((conn) => {
+        const edge = newEdge(conn)
+        return Object.keys(conn.style).length > 0 ? { ...edge, data: conn.style } : edge
+      }),
+    ])
+    toast.show(
+      pasted.nodes.length > 1
+        ? t('nodePastedMany').replace('{count}', String(pasted.nodes.length))
+        : t('nodePasted'),
+      'ok',
+    )
+  }, [paletteOpen, paletteWidth, pushHistory, reactFlow, setNodes, setEdges, toast, t])
+
   const toggleNodeDisabled = useCallback(
     (id: string) => {
       pushHistory()
@@ -1240,6 +1343,7 @@ export default function EditorApp() {
     () => ({
       onDelete: deleteNode,
       onDuplicate: duplicateNode,
+      onCopy: (id: string) => void copyNode(id),
       onSettings: openNodeSettings,
       onEdit: openNodeEditor,
       onToggleDisable: toggleNodeDisabled,
@@ -1250,6 +1354,7 @@ export default function EditorApp() {
     [
       deleteNode,
       duplicateNode,
+      copyNode,
       openNodeSettings,
       openNodeEditor,
       toggleNodeDisabled,
@@ -1539,6 +1644,19 @@ export default function EditorApp() {
         if (isEditableTarget(e.target)) return
         e.preventDefault()
         undoCanvasChange()
+      } else if (mod && e.key.toLowerCase() === 'c') {
+        // Ctrl/Cmd+C copies the SELECTED blocks to the editor's block clipboard.
+        // Two cases are left to the browser: typing in a field, and a real text
+        // selection on the page — stealing either would break ordinary copying.
+        if (isEditableTarget(e.target)) return
+        if (window.getSelection()?.toString()) return
+        if (!nodes.some((n) => n.selected)) return
+        e.preventDefault()
+        void copyNode()
+      } else if (mod && e.key.toLowerCase() === 'v') {
+        if (isEditableTarget(e.target)) return
+        e.preventDefault()
+        void pasteClipboard()
       } else if (mod && e.key.toLowerCase() === 'b') {
         e.preventDefault()
         setPaletteOpen((o) => !o)
@@ -1552,7 +1670,16 @@ export default function EditorApp() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [handleSave, handleRun, dirty, undoCanvasChange, redoCanvasChange])
+  }, [
+    handleSave,
+    handleRun,
+    dirty,
+    undoCanvasChange,
+    redoCanvasChange,
+    nodes,
+    copyNode,
+    pasteClipboard,
+  ])
 
   // Save / Don't save / Cancel prompt for closing the popup window with
   // unsaved changes. Resolves the user's choice, then either saves and

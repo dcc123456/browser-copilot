@@ -15,6 +15,7 @@
 import {
   Circle,
   CirclePlay,
+  ClipboardCopy,
   Copy,
   Info,
   Pencil,
@@ -41,6 +42,9 @@ import { useEditorLocale } from '../locale-context'
 export interface BlockNodeActions extends Record<string, unknown> {
   onDelete: (id: string) => void
   onDuplicate: (id: string) => void
+  /** Copies the block (or selection) to the editor-wide block clipboard, which
+   *  another editor window can paste — see flow/node-clipboard. */
+  onCopy: (id: string) => void
   onSettings: (id: string) => void
   onEdit: (id: string) => void
   onToggleDisable: (id: string) => void
@@ -127,6 +131,10 @@ export function NodeToolbar({
       </button>
       <button type="button" title={t('nodeDuplicate')} onClick={stop(actions.onDuplicate)}>
         <Copy size={14} />
+      </button>
+      {/* Shares the block with every OTHER editor window, unlike duplicate above. */}
+      <button type="button" title={t('nodeCopy')} onClick={stop(actions.onCopy)}>
+        <ClipboardCopy size={14} />
       </button>
       {editable && (
         <>
@@ -336,6 +344,16 @@ function NoteNodeComponent({ id, data }: NodeProps) {
             }}
           >
             <Trash2 size={14} />
+          </button>
+          <button
+            type="button"
+            title={t('nodeCopy')}
+            onClick={(e) => {
+              e.stopPropagation()
+              node.actions?.onCopy(id)
+            }}
+          >
+            <ClipboardCopy size={14} />
           </button>
           <button
             type="button"
