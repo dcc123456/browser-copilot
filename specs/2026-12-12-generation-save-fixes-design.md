@@ -101,8 +101,21 @@ Whether a human is present travels explicitly instead of being guessed:
 - `resolveTransferMode` / `SaveMode` in `lib/download-dir` are deleted: the chat `save_local` path
   was their only production caller (through an unreachable branch), so keeping them would leave dead
   API behind.
-- Gates: `pnpm typecheck`, `pnpm test`, `pnpm build` (full list in the hand-off).
-- **BLOCKED for real-browser proof in this environment**: loading the unpacked extension and clicking
-  the card needs a manual run. Manual check: workflow mode → ask the agent to save something to a
-  file with no download folder configured → the card appears → choose a location → the file exists
-  there and the run/step reports the saved path. Same card when running a saved workflow manually.
+- Gates: `pnpm typecheck`, `pnpm test` (555 files / 6236 tests), `pnpm build`, `pnpm format:check`,
+  changed-file `eslint`, `pnpm bench:debug` (6/9 = baseline 0.6667), `pnpm verify:injected`.
+- **Real-browser verification** (unpacked `dist/` in Playwright-driven Chromium, `tmp/` scripts):
+  - the real side panel renders the card for an interactive `download:save-picker` request;
+  - 「保存到扩展下载目录」 answers `{ok:false, canceled:false, fallback:true}` over the message
+    channel and the card disappears;
+  - a non-interactive request is answered immediately and renders no card;
+  - a real saved workflow (`set-variable → save-local`) run with no `promptToken` executes the
+    operator and writes `browser-copilot-downloads/smoke-save-local.txt` with the produced content;
+  - the same workflow run WITH a `promptToken` shows the card mid-run, and answering
+    「保存到扩展下载目录」 lets the run finish and write `smoke-attended.txt`.
+- **BLOCKED**: the OS save dialog itself is a native window Playwright cannot operate, so the
+  「选择保存位置…」 → `showSaveFilePicker` → write-to-picked-file branch is verified only
+  structurally (the call is the first statement inside the click handler). Manual check: workflow
+  mode → ask the agent to save something with no download folder configured → the card appears →
+  click 「选择保存位置…」 → the OS dialog opens → save to the Desktop → the file is there and the
+  step reports the saved path. The agent-driven generation turn itself also needs a live model and is
+  outside this harness.
