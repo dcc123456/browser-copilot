@@ -200,10 +200,15 @@ export function buildXlsx(options: XlsxFixtureOptions): Uint8Array {
   return buildZip(entries, { store: options.store })
 }
 
-/** Convenience wrapper for a one-row-per-array sheet body. */
-export function sheetXml(rows: string): string {
+/** Convenience wrapper for a one-row-per-array sheet body, plus optional merges. */
+export function sheetXml(rows: string, mergeCells: readonly string[] = []): string {
+  const merges = mergeCells.length
+    ? `<mergeCells count="${mergeCells.length}">${mergeCells
+        .map((ref) => `<mergeCell ref="${ref}"/>`)
+        .join('')}</mergeCells>`
+    : ''
   return (
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    `<sheetData>${rows}</sheetData></worksheet>`
+    `<sheetData>${rows}</sheetData>${merges}</worksheet>`
   )
 }

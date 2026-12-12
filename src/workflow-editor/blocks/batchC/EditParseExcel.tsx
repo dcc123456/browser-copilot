@@ -15,6 +15,12 @@ import type { EditFormProps } from '../EditForms'
 
 const SUGGESTED_VARIABLES = ['lastFile', 'fileArtifact', 'lastScreenshot', 'generatedImage']
 
+function headerKeyModeOf(data: Record<string, unknown>): 'path' | 'leaf' | 'nested' {
+  return data.headerKeyMode === 'leaf' || data.headerKeyMode === 'nested'
+    ? data.headerKeyMode
+    : 'path'
+}
+
 export default function EditParseExcel({ data, onChange }: EditFormProps) {
   const { bt } = useEditorLocale()
   const sourceMode =
@@ -89,6 +95,51 @@ export default function EditParseExcel({ data, onChange }: EditFormProps) {
         label="First row is the header"
         title="Use the first row as object keys; the raw array keeps that row either way"
       />
+
+      {data.hasHeader !== false && (
+        <>
+          <Field
+            label="Header rows"
+            title="Rows that together name each column. Merged header cells are expanded, so a 2–3 row header yields one key per column."
+          >
+            <TextInput
+              value={String(Number(data.headerRows) || 1)}
+              placeholder="1"
+              onChange={(v) => onChange({ headerRows: v.replace(/[^\d]/g, '') || '1' })}
+              noSlash
+            />
+          </Field>
+          <Field label="Key style" title="How the header levels become object keys">
+            <Select
+              value={headerKeyModeOf(data)}
+              onChange={(v) => onChange({ headerKeyMode: v })}
+              options={[
+                { value: 'path', label: 'Full path per level' },
+                { value: 'leaf', label: 'Innermost level only' },
+                { value: 'nested', label: 'Nested objects' },
+              ]}
+            />
+          </Field>
+          {headerKeyModeOf(data) !== 'nested' && (
+            <Field
+              label="Key separator"
+              title="Joins the levels of one key, e.g. 收入项/固定工资/基本工资"
+            >
+              <TextInput
+                value={typeof data.headerKeySeparator === 'string' ? data.headerKeySeparator : '/'}
+                placeholder="/"
+                onChange={(v) => onChange({ headerKeySeparator: v })}
+                noSlash
+              />
+            </Field>
+          )}
+          <p className="wf-form-note">
+            {bt(
+              'Blank header cells inherit the level above them, so a parent written once still reaches every column it covers. Keys stay unique: a repeat gains its parent level, then a numeric suffix.',
+            )}
+          </p>
+        </>
+      )}
 
       <Field
         label="Object rows variable"

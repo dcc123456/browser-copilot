@@ -309,3 +309,139 @@ describe('parseSpreadsheet · errors', () => {
     })
   })
 })
+
+describe('parseSpreadsheet · multi-level headers', () => {
+  // 收入(A1:B1) / 扣除(C1:C2) / 实发(D1:D3) with the leaf names on row 3.
+  function threeLevelHeader(merges: readonly string[] = ['A1:B1', 'C1:C2', 'D1:D3']) {
+    return buildXlsx({
+      sheets: [
+        {
+          name: 'Pay',
+          xml: sheetXml(
+            '<row r="1">' +
+              '<c r="A1" t="s"><v>0</v></c>' +
+              '<c r="C1" t="s"><v>1</v></c>' +
+              '<c r="D1" t="s"><v>2</v></c>' +
+              '</row>' +
+              '<row r="2">' +
+              '<c r="A2" t="s"><v>3</v></c>' +
+              '<c r="B2" t="s"><v>4</v></c>' +
+              '</row>' +
+              '<row r="3">' +
+              '<c r="A3" t="s"><v>5</v></c>' +
+              '<c r="B3" t="s"><v>6</v></c>' +
+              '<c r="C3" t="s"><v>7</v></c>' +
+              '</row>' +
+              '<row r="4">' +
+              '<c r="A4"><v>1000</v></c>' +
+              '<c r="B4"><v>200</v></c>' +
+              '<c r="C4"><v>100</v></c>' +
+              '<c r="D4"><v>1100</v></c>' +
+              '</row>',
+            merges,
+          ),
+        },
+      ],
+      sharedStrings: ['收入', '扣除', '实发', '固定', '浮动', '基本工资', '绩效奖金', '社保'],
+    })
+  }
+
+  it('joins every header level when merged cells are expanded', async () => {
+    const parsed = await parseSpreadsheet(threeLevelHeader(), 'pay.xlsx', { headerRows: 3 })
+    expect(parsed.rows).toEqual([
+      { '收入/固定/基本工资': 1000, '收入/浮动/绩效奖金': 200, '扣除/社保': 100, 实发: 1100 },
+    ])
+  })
+
+  it('ignores merged header cells while headerRows is 1', async () => {
+    const bytes = buildXlsx({
+      sheets: [
+        {
+          name: 'Single',
+          xml: sheetXml(
+            '<row r="1"><c r="A1" t="s"><v>0</v></c></row>' +
+              '<row r="2"><c r="A2"><v>1</v></c><c r="B2"><v>2</v></c></row>',
+            ['A1:B1'],
+          ),
+        },
+      ],
+      sharedStrings: ['收入'],
+    })
+    const parsed = await parseSpreadsheet(bytes, 'single.xlsx')
+    expect(parsed.rows).toEqual([{ 收入: 1, column2: 2 }])
+  })
+
+  it('uses the innermost level and gains a parent only on collision', async () => {
+    const parsed = await parseSpreadsheet(threeLevelHeader(), 'pay.xlsx', {
+      headerRows: 3,
+      headerKeyMode: 'leaf',
+    })
+    expect(parsed.rows).toEqual([{ 基本工资: 1000, 绩效奖金: 200, 社保: 100, 实发: 1100 }])
+  })
+
+  it('builds one object per level in nested mode', async () => {
+    const parsed = await parseSpreadsheet(threeLevelHeader(), 'pay.xlsx', {
+      headerRows: 3,
+      headerKeyMode: 'nested',
+    })
+    expect(parsed.rows).toEqual([
+      {
+        收入: { 固定: { 基本工资: 1000 }, 浮动: { 绩效奖金: 200 } },
+        扣除: { 社保: 100 },
+        实发: 1100,
+      },
+    ])
+  })
+
+  it('keeps both shapes when a nested level collides with a scalar column', async () => {
+    const parsed = await parseSpreadsheet(encode('收入,收入\n固定,\n1,5\n'), 'clash.csv', {
+      headerRows: 2,
+      headerKeyMode: 'nested',
+    })
+    expect(parsed.rows).toEqual([{ 收入: { 固定: '1' }, 收入_2: '5' }])
+  })
+
+  it('honours a custom separator', async () => {
+    const parsed = await parseSpreadsheet(threeLevelHeader(), 'pay.xlsx', {
+      headerRows: 3,
+      headerKeySeparator: '_',
+    })
+    expect(Object.keys(parsed.rows[0]!)).toEqual([
+      '收入_固定_基本工资',
+      '收入_浮动_绩效奖金',
+      '扣除_社保',
+      '实发',
+    ])
+  })
+
+  it('inherits a parent written once, with no merge information at all', async () => {
+    const parsed = await parseSpreadsheet(
+      encode('收入,收入,扣除\n固定,浮动,\n基本工资,绩效奖金,社保\n1,2,3\n'),
+      'pay.csv',
+      {
+        headerRows: 3,
+      },
+    )
+    expect(parsed.rows).toEqual([
+      { '收入/固定/基本工资': '1', '收入/浮动/绩效奖金': '2', '扣除/社保': '3' },
+    ])
+  })
+
+  it('resolves a leaf collision by appending ancestor levels', async () => {
+    const csv = '收入,补贴\n固定,生活\n基本工资,基本工资\n100,50\n'
+    const parsed = await parseSpreadsheet(encode(csv), 'collision.csv', {
+      headerRows: 3,
+      headerKeyMode: 'leaf',
+    })
+    expect(parsed.rows).toEqual([{ 基本工资: '100', '生活/基本工资': '50' }])
+  })
+
+  it('clamps headerRows to the rows the sheet actually has', async () => {
+    const parsed = await parseSpreadsheet(encode('a,b\n1,2\n'), 'short.csv', { headerRows: 4 })
+    expect(parsed.rawRows).toEqual([
+      ['a', 'b'],
+      ['1', '2'],
+    ])
+    expect(parsed.rows).toEqual([])
+  })
+})

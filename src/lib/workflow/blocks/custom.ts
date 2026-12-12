@@ -164,7 +164,7 @@ export const CUSTOM_BLOCKS: BlockCatalogEntry[] = [
     id: 'parse-excel',
     name: 'Parse Excel',
     description:
-      'Parse an .xlsx or .csv file into JSON rows: objects keyed by the header row plus the raw 2-D array.',
+      'Parse an .xlsx or .csv file into JSON rows: objects keyed by the header row(s) plus the raw 2-D array.',
     icon: 'lucide:Table',
     category: 'data',
     component: 'Default',
@@ -185,8 +185,13 @@ export const CUSTOM_BLOCKS: BlockCatalogEntry[] = [
       filePath: '',
       // Empty = the workbook's first sheet. Exact match otherwise (xlsx only).
       sheetName: '',
-      // First row becomes the object keys; the raw array always keeps it.
+      // Header rows become the object keys; the raw array always keeps them.
       hasHeader: true,
+      // Rows that jointly form the header (>1 reads merged header cells too).
+      headerRows: 1,
+      // 'path' joins every level, 'leaf' keeps the innermost, 'nested' shapes objects.
+      headerKeyMode: 'path',
+      headerKeySeparator: '/',
       variableName: 'lastExcelRows',
       rawVariableName: 'lastExcelRawRows',
     },

@@ -31,23 +31,71 @@ export class SpreadsheetParseError extends Error {
 /** A converted cell: strings, numbers, booleans, or null for an empty cell. */
 export type SpreadsheetCell = string | number | boolean | null
 
+/** One object row: a leaf value, or (nested key mode) an object of the same shape. */
+export interface SpreadsheetRow {
+  [key: string]: SpreadsheetCell | SpreadsheetRow
+}
+
+/**
+ * How the header rows become object keys.
+ * - `path`: every level joined by the separator (`收入项/固定工资/基本工资`).
+ * - `leaf`: the most specific level only, ancestors prepended on collision.
+ * - `nested`: one object per level instead of a joined key.
+ */
+export type SpreadsheetKeyMode = 'path' | 'leaf' | 'nested'
+
 export interface SpreadsheetParseOptions {
   /** Worksheet name for `.xlsx`; empty/undefined picks the first sheet. */
   sheetName?: string
   /** Treat the first row as the object keys (default true). */
   hasHeader?: boolean
+  /** Rows that together form the header (default 1, max 10). */
+  headerRows?: number
+  /** Key shape for a multi-row header (default `path`). */
+  headerKeyMode?: SpreadsheetKeyMode
+  /** Level joiner for `path` / `leaf` (default `/`). */
+  headerKeySeparator?: string
 }
 
 export interface ParsedSpreadsheet {
   /** Selected worksheet name (`.csv` uses the file's base name). */
   sheetName: string
-  /** Object rows (header-keyed). Excludes the header row. */
-  rows: Record<string, SpreadsheetCell>[]
+  /** Object rows (header-keyed). Excludes the header rows. */
+  rows: SpreadsheetRow[]
   /** The 2-D values as parsed, including the header row. */
   rawRows: SpreadsheetCell[][]
 }
 
 const UTF8 = new TextDecoder('utf-8')
+
+const MAX_HEADER_ROWS = 10
+
+/** The row-shaping choices, resolved once so every format shares the rules. */
+interface TableShape {
+  hasHeader: boolean
+  headerRows: number
+  keyMode: SpreadsheetKeyMode
+  separator: string
+}
+
+function resolveShape(options: SpreadsheetParseOptions): TableShape {
+  const requested = Math.floor(Number(options.headerRows))
+  const headerRows = Number.isFinite(requested)
+    ? Math.min(MAX_HEADER_ROWS, Math.max(1, requested))
+    : 1
+  const separator =
+    typeof options.headerKeySeparator === 'string' &&
+    options.headerKeySeparator.replace(/[\r\n]/g, '') !== ''
+      ? options.headerKeySeparator.replace(/[\r\n]/g, '')
+      : '/'
+  const mode = options.headerKeyMode ?? 'path'
+  return {
+    hasHeader: options.hasHeader !== false,
+    headerRows,
+    keyMode: mode === 'leaf' || mode === 'nested' ? mode : 'path',
+    separator,
+  }
+}
 
 /**
  * Parse an `.xlsx` / `.csv` byte payload.
@@ -61,7 +109,7 @@ export async function parseSpreadsheet(
   options: SpreadsheetParseOptions = {},
 ): Promise<ParsedSpreadsheet> {
   const extension = fileName.slice(fileName.lastIndexOf('.') + 1).toLowerCase()
-  const hasHeader = options.hasHeader !== false
+  const shape = resolveShape(options)
 
   if (extension === 'xls' || hasOleMagic(bytes)) {
     throw new SpreadsheetParseError(
@@ -74,13 +122,13 @@ export async function parseSpreadsheet(
   // delimited text file `.xlsx`, and trusting the name turned a perfectly
   // readable export into "zip container is truncated or malformed".
   if (isZip(bytes)) {
-    return parseXlsx(bytes, options.sheetName, hasHeader)
+    return parseXlsx(bytes, options.sheetName, shape)
   }
   if (extension === 'csv' || extension === 'txt') {
-    return parseCsv(bytes, fileName, hasHeader)
+    return parseCsv(bytes, fileName, shape)
   }
   if (extension === 'xlsx' && looksLikeDelimitedText(bytes)) {
-    return parseCsv(bytes, fileName, hasHeader)
+    return parseCsv(bytes, fileName, shape)
   }
   if (extension === 'xlsx') {
     throw new SpreadsheetParseError(
@@ -392,13 +440,62 @@ function parseCellValue(
   return parseNumericCell(raw, Number.isFinite(styleIndex) ? styles[styleIndex] : undefined)
 }
 
+/** A worksheet row with its 1-based sheet row number (merge ranges address it). */
+interface WorksheetRow {
+  number: number
+  cells: SpreadsheetCell[]
+}
+
+/** A `<mergeCell ref="A1:E1"/>` rectangle, 1-based rows and 0-based columns. */
+interface MergeRange {
+  topRow: number
+  bottomRow: number
+  leftCol: number
+  rightCol: number
+}
+
+/**
+ * Merged cells keep their value only in the top-left corner, so a multi-row
+ * header arrives with the group names missing from every column they span.
+ */
+function parseMergeRanges(xml: string): MergeRange[] {
+  const section = xmlSegment(xml, 'mergeCells')
+  if (!section) return []
+  const ranges: MergeRange[] = []
+  const pattern = /<(?:[\w.-]+:)?mergeCell\b([^>]*?)\/?>/gi
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(section))) {
+    const ref = xmlAttributes(match[1] ?? '')['ref'] ?? ''
+    const [from, to] = ref.split(':')
+    const start = cellAddress(from ?? '')
+    const end = cellAddress(to ?? from ?? '')
+    if (!start || !end) continue
+    ranges.push({
+      topRow: Math.min(start.row, end.row),
+      bottomRow: Math.max(start.row, end.row),
+      leftCol: Math.min(start.column, end.column),
+      rightCol: Math.max(start.column, end.column),
+    })
+  }
+  return ranges
+}
+
+/** `B7` -> `{ row: 7, column: 1 }`; null for anything unparseable. */
+function cellAddress(ref: string): { row: number; column: number } | null {
+  const match = /^\$?([A-Za-z]+)\$?(\d+)$/.exec(ref.trim())
+  if (!match) return null
+  const column = columnIndexFromRef(match[1]!)
+  const row = Number.parseInt(match[2]!, 10)
+  return column === null || !Number.isFinite(row) ? null : { row, column }
+}
+
 function parseWorksheetRows(
   xml: string,
   sharedStrings: readonly string[],
   styles: readonly StyleInfo[],
-): SpreadsheetCell[][] {
+): WorksheetRow[] {
   const sheetData = xmlSegment(xml, 'sheetData') || xml
-  const rows: SpreadsheetCell[][] = []
+  const rows: WorksheetRow[] = []
   const rowPattern = /<(?:[\w.-]+:)?row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[\w.-]+:)?row\s*>)/gi
   let rowMatch: RegExpExecArray | null
   while ((rowMatch = rowPattern.exec(sheetData))) {
@@ -420,7 +517,10 @@ function parseWorksheetRows(
     }
 
     while (cells.length > 0 && isBlankCell(cells[cells.length - 1]!)) cells.pop()
-    if (cells.some((cell) => !isBlankCell(cell))) rows.push(cells)
+    if (cells.some((cell) => !isBlankCell(cell))) {
+      const declared = Number.parseInt(xmlAttributes(rowMatch[1] ?? '')['r'] ?? '', 10)
+      rows.push({ number: Number.isFinite(declared) ? declared : rows.length + 1, cells })
+    }
   }
   return rows
 }
@@ -517,10 +617,10 @@ function workbookZipError(error: ZipError): SpreadsheetParseError {
 async function parseXlsx(
   bytes: Uint8Array,
   requestedSheet: string | undefined,
-  hasHeader: boolean,
+  shape: TableShape,
 ): Promise<ParsedSpreadsheet> {
   try {
-    return await parseXlsxArchive(bytes, requestedSheet, hasHeader)
+    return await parseXlsxArchive(bytes, requestedSheet, shape)
   } catch (error) {
     if (error instanceof SpreadsheetParseError) throw error
     if (error instanceof ZipError) throw workbookZipError(error)
@@ -531,7 +631,7 @@ async function parseXlsx(
 async function parseXlsxArchive(
   bytes: Uint8Array,
   requestedSheet: string | undefined,
-  hasHeader: boolean,
+  shape: TableShape,
 ): Promise<ParsedSpreadsheet> {
   const archive = ZipArchive.open(bytes)
   if (!archive.has('xl/workbook.xml')) {
@@ -571,14 +671,20 @@ async function parseXlsxArchive(
     )
   }
 
+  const worksheetXml = await archive.readText(sheetPath)
   const sharedStrings = archive.has('xl/sharedStrings.xml')
     ? parseSharedStrings(await archive.readText('xl/sharedStrings.xml'))
     : []
   const styles = archive.has('xl/styles.xml')
     ? parseStyles(await archive.readText('xl/styles.xml'))
     : []
-  const rawRows = parseWorksheetRows(await archive.readText(sheetPath), sharedStrings, styles)
-  return buildTable(rawRows, hasHeader, selected.name)
+  const worksheetRows = parseWorksheetRows(worksheetXml, sharedStrings, styles)
+  applyMergeRanges(worksheetRows, parseMergeRanges(worksheetXml), shape.headerRows)
+  return buildTable(
+    worksheetRows.map((row) => row.cells),
+    shape,
+    selected.name,
+  )
 }
 
 function parseSharedStrings(xml: string): string[] {
@@ -673,27 +779,54 @@ function sheetNameFromFileName(fileName: string): string {
   return (dot > 0 ? base.slice(0, dot) : base) || 'CSV'
 }
 
-function parseCsv(bytes: Uint8Array, fileName: string, hasHeader: boolean): ParsedSpreadsheet {
+function parseCsv(bytes: Uint8Array, fileName: string, shape: TableShape): ParsedSpreadsheet {
   // Some exporters prepend more than one BOM; strip the whole run or the first
   // header/cell keeps an invisible U+FEFF.
   const text = UTF8.decode(bytes).replace(/^\ufeff+/, '')
   const delimiter = detectCsvDelimiter(text)
-  const rawRows = parseCsvRows(text, delimiter)
-  return buildTable(rawRows, hasHeader, sheetNameFromFileName(fileName))
+  return buildTable(parseCsvRows(text, delimiter), shape, sheetNameFromFileName(fileName))
+}
+
+// --- Merged cells ------------------------------------------------------------
+
+/**
+ * Copies each merged region's top-left value across the region. Only blank
+ * members are filled, so a cell carrying its own value keeps it. Runs only for a
+ * multi-row header: single-row headers keep their established output.
+ */
+function applyMergeRanges(
+  rows: WorksheetRow[],
+  merges: readonly MergeRange[],
+  headerRows: number,
+): void {
+  if (headerRows <= 1 || merges.length === 0) return
+  const byNumber = new Map(rows.map((row) => [row.number, row.cells]))
+  for (const range of merges) {
+    const source = byNumber.get(range.topRow)?.[range.leftCol]
+    if (source === undefined || isBlankCell(source)) continue
+    for (let number = range.topRow; number <= range.bottomRow; number += 1) {
+      const cells = byNumber.get(number)
+      if (!cells) continue
+      for (let column = range.leftCol; column <= range.rightCol; column += 1) {
+        while (cells.length <= column) cells.push(null)
+        if (isBlankCell(cells[column]!)) cells[column] = source
+      }
+    }
+  }
 }
 
 // --- Row shaping -------------------------------------------------------------
 
 function buildTable(
   parsedRows: SpreadsheetCell[][],
-  hasHeader: boolean,
+  shape: TableShape,
   sheetName: string,
 ): ParsedSpreadsheet {
   const rawRows = parsedRows.filter((row) => row.some((cell) => !isBlankCell(cell)))
   const width = rawRows.reduce((max, row) => Math.max(max, row.length), 0)
   if (width === 0) return { sheetName, rows: [], rawRows }
 
-  if (!hasHeader) {
+  if (!shape.hasHeader) {
     const headers = Array.from({ length: width }, (_, index) => `column${index + 1}`)
     return {
       sheetName,
@@ -702,34 +835,142 @@ function buildTable(
     }
   }
 
-  const headerRow = rawRows[0] ?? []
-  const headers = buildHeaders(headerRow, width)
+  const headerRowCount = Math.min(shape.headerRows, rawRows.length)
+  if (headerRowCount > 1) inheritBlankHeaderCells(rawRows, headerRowCount, width)
+  const levels = headerLevels(rawRows, headerRowCount, width)
+  const keys = shape.keyMode === 'nested' ? [] : buildKeys(levels, shape, width)
   return {
     sheetName,
     rawRows,
-    rows: rawRows.slice(1).map((row) => rowToObject(row, headers)),
+    rows: rawRows
+      .slice(headerRowCount)
+      .map((row) =>
+        shape.keyMode === 'nested'
+          ? rowToNested(row, levels, shape.separator)
+          : rowToObject(row, keys),
+      ),
   }
 }
 
-function buildHeaders(headerRow: SpreadsheetCell[], width: number): string[] {
-  const headers: string[] = []
-  const used = new Set<string>()
-  for (let index = 0; index < width; index += 1) {
-    const cell = headerRow[index]
-    const base = cell === null || cell === undefined ? '' : String(cell).trim()
-    const candidate = base || `column${index + 1}`
-    let key = candidate
-    let suffix = 2
-    while (used.has(key)) {
-      key = `${candidate}_${suffix}`
-      suffix += 1
+/**
+ * A blank header cell repeats the level above it: exporters merge the region in
+ * the UI yet store the parent value only once, leaving nothing below it.
+ */
+function inheritBlankHeaderCells(rows: SpreadsheetCell[][], headerRows: number, width: number) {
+  for (let index = 1; index < headerRows; index += 1) {
+    const row = rows[index]!
+    const above = rows[index - 1]!
+    for (let column = 0; column < width; column += 1) {
+      while (row.length <= column) row.push(null)
+      const inherited = above[column]
+      if (isBlankCell(row[column]!) && inherited !== undefined && !isBlankCell(inherited)) {
+        row[column] = inherited
+      }
     }
-    used.add(key)
-    headers.push(key)
   }
-  return headers
 }
 
-function rowToObject(row: SpreadsheetCell[], headers: string[]): Record<string, SpreadsheetCell> {
+/** Per column: the header levels top-down, blanks dropped, repeats collapsed. */
+function headerLevels(
+  rows: SpreadsheetCell[][],
+  headerRows: number,
+  width: number,
+): SpreadsheetCell[][] {
+  return Array.from({ length: width }, (_, column) => {
+    const path: SpreadsheetCell[] = []
+    for (let index = 0; index < headerRows; index += 1) {
+      const cell = rows[index]?.[column]
+      if (cell === undefined || isBlankCell(cell)) continue
+      const text = typeof cell === 'string' ? cell.trim() : String(cell)
+      if (text === '') continue
+      if (path[path.length - 1] !== text) path.push(text)
+    }
+    return path
+  })
+}
+
+/** Object keys for `path` / `leaf`, de-duplicated the way single headers were. */
+function buildKeys(levels: SpreadsheetCell[][], shape: TableShape, width: number): string[] {
+  const used = new Set<string>()
+  const keys: string[] = []
+  for (let index = 0; index < width; index += 1) {
+    const candidates = keyCandidates(levels[index] ?? [], shape, index)
+    const collisionFree = candidates.find((candidate) => !used.has(candidate))
+    const key = collisionFree ?? dedupe(candidates[candidates.length - 1]!, used)
+    used.add(key)
+    keys.push(key)
+  }
+  return keys
+}
+
+/**
+ * Least-qualified key first: `leaf` starts at the most specific level and gains
+ * an ancestor on collision, `path` only ever offers the full chain.
+ */
+function keyCandidates(path: SpreadsheetCell[], shape: TableShape, index: number): string[] {
+  if (path.length === 0) return [`column${index + 1}`]
+  const full = path.map(String).join(shape.separator)
+  if (shape.keyMode !== 'leaf' || path.length === 1) return [full]
+  return Array.from({ length: path.length }, (_, take) =>
+    path
+      .slice(path.length - 1 - take)
+      .map(String)
+      .join(shape.separator),
+  )
+}
+
+function dedupe(candidate: string, used: Set<string>): string {
+  let suffix = 2
+  while (used.has(`${candidate}_${suffix}`)) suffix += 1
+  return `${candidate}_${suffix}`
+}
+
+function rowToObject(row: SpreadsheetCell[], headers: string[]): SpreadsheetRow {
   return Object.fromEntries(headers.map((header, index) => [header, row[index] ?? null]))
+}
+
+function rowToNested(row: SpreadsheetCell[], levels: SpreadsheetCell[][], separator: string) {
+  const built: SpreadsheetRow = {}
+  levels.forEach((path, index) => {
+    assignNested(built, path.map(String), row[index] ?? null, separator)
+  })
+  return built
+}
+
+/** Writes one value at its level path; a colliding level falls back to a free key. */
+function assignNested(
+  target: SpreadsheetRow,
+  path: string[],
+  value: SpreadsheetCell,
+  separator: string,
+): void {
+  if (path.length === 0) return
+  let node = target
+  for (let index = 0; index < path.length - 1; index += 1) {
+    const key = path[index]!
+    const next = node[key]
+    if (next === undefined) {
+      const branch: SpreadsheetRow = {}
+      node[key] = branch
+      node = branch
+      continue
+    }
+    if (next === null || typeof next !== 'object') {
+      node[freeNestedKey(node, path.slice(index).join(separator))] = value
+      return
+    }
+    node = next as SpreadsheetRow
+  }
+  const leafKey = path[path.length - 1]!
+  const existing = node[leafKey]
+  const clash = existing !== null && typeof existing === 'object'
+  node[clash ? freeNestedKey(node, path.join(separator)) : leafKey] = value
+}
+
+/** A sibling already holds that key — suffix instead of overwriting it. */
+function freeNestedKey(node: SpreadsheetRow, wanted: string): string {
+  if (!(wanted in node)) return wanted
+  let suffix = 2
+  while (`${wanted}_${suffix}` in node) suffix += 1
+  return `${wanted}_${suffix}`
 }

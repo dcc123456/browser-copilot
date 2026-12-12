@@ -79,8 +79,8 @@ trigger-event 用 event（非 eventName）。
 - \`get-text\` 配 \`multiple:true\` + \`saveData:true\` + \`dataColumn:"<列名>"\`，一次收进整列；
   同序号换列名是补列，循环里按 \`loopIndex\` 分行。
 - 整页正文 / 选中文本 / HTML 用 \`read-page\`；需要理解改写用 \`ai-agent\`（prompt + variableName）。
-- 用 \`export-data\` 导出数据表；\`save-local\` 只存单个值，\`value\` 必须是 \`{{引用}}\`，
-  \`filename\` 可声明为输入；大段字面量会被拒绝。
+- 用 \`export-data\` 导出；\`save-local\` 只存单个值（\`value\` 必须 \`{{引用}}\`，\`filename\` 可声明为输入），
+  大段字面量会被拒绝。**先采、再导**：读取没采到或没设 \`saveData\`/\`dataColumn\`，导出直接报错。
 
 代码节点无 \`vars\`/\`refData\`；用 \`variables\`、\`automa*\`。
 
@@ -126,8 +126,10 @@ get-secret 的代价是每次运行都要用户存着那条凭证。只对密码
   \`fallbackToPicker:true\` 转手动）；\`file-path\` 按 \`filePath\` 读下载目录内的相对路径。
   \`selector\` 指向控件/拖拽区，禁 fill。
 - parse-excel：\`user-select\` 运行时选 .xlsx/.csv，\`workflow-file\` 读 \`fileVariable\`（上游步骤产出的表格变量），
-  \`file-path\` 读 \`filePath\`；\`variableName\` 收对象数组（首行表头），\`rawVariableName\` 收二维数组；
-  .xls 需先另存。
+  \`file-path\` 读 \`filePath\`（失败信息点名原因：未配置目录 / 权限失效 / 路径不符 / 未落盘）；
+  \`variableName\` 收对象数组，\`rawVariableName\` 收二维数组；
+  多级表头用 \`headerRows\`（共同构成表头的行数，合并单元格自动展开）+ \`headerKeyMode\`
+  （\`path\` 全层级拼接 / \`leaf\` 仅最末层 / \`nested\` 嵌套对象）+ \`headerKeySeparator\`；.xls 需先另存。
 
 ## 工具分发：算子按分类发送
 
@@ -185,10 +187,6 @@ get-secret 的代价是每次运行都要用户存着那条凭证。只对密码
    imageVariable:'lastOcrImage')；按元素截图 → ocr(source:'element', selector)；整页
    OCR 后还要提取关键信息 → 再接一个 ai-agent（purpose:'ocr-extract'）从
    \`{{lastOcrText}}\` 提取到新变量；最后 forms 的 value 写 \`{{lastOcrText}}\` 或提取变量。
-4. 采集并导出页面清单：new-tab → get-text(multiple:true, saveData:true, dataColumn:'内容')
-   →（可选）再调一次 get-text **只换 dataColumn**（如 '热度'）补上新列
-   → export-data(name:'xxx.csv', type:'csv')。**先采、再导**：读取没采到或没设
-   \`saveData\`/\`dataColumn\`，导出直接报错。
 
 ## 补充说明
 

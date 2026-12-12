@@ -10,7 +10,7 @@
  */
 
 import { decodeDataUrlBytes, type WorkflowFileArtifact } from './file-artifact'
-import { parseSpreadsheet, type ParsedSpreadsheet } from './excel-parse'
+import { parseSpreadsheet, type ParsedSpreadsheet, type SpreadsheetKeyMode } from './excel-parse'
 
 export interface SpreadsheetOutputNames {
   variableName: string
@@ -38,7 +38,20 @@ export async function parseSpreadsheetFile(
   return parseSpreadsheet(decodeDataUrlBytes(file.dataUrl), file.name, {
     sheetName: typeof data['sheetName'] === 'string' ? data['sheetName'].trim() : '',
     hasHeader: data['hasHeader'] !== false,
+    headerRows: numberOr(data['headerRows']),
+    headerKeyMode: keyModeOr(data['headerKeyMode']),
+    headerKeySeparator:
+      typeof data['headerKeySeparator'] === 'string' ? data['headerKeySeparator'] : undefined,
   })
+}
+
+function numberOr(value: unknown): number | undefined {
+  const parsed = typeof value === 'number' ? value : Number(String(value ?? '').trim())
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+function keyModeOr(value: unknown): SpreadsheetKeyMode | undefined {
+  return value === 'leaf' || value === 'nested' || value === 'path' ? value : undefined
 }
 
 /**

@@ -1124,6 +1124,19 @@ const BLOCK_FORM_STRINGS = {
       '接收二维数组：已转换类型的单元格，包含表头行',
     'Supports .xlsx and .csv. Legacy .xls must be saved as .xlsx or .csv first.':
       '支持 .xlsx 与 .csv；旧版 .xls 请先另存为 .xlsx 或 .csv。',
+    'Header rows': '表头行数',
+    'Rows that together name each column. Merged header cells are expanded, so a 2–3 row header yields one key per column.':
+      '共同构成列名的表头行数。合并表头单元格会被展开，因此 2–3 行表头也能每列得到一个键。',
+    'Key style': '键取法',
+    'How the header levels become object keys': '表头各层级如何组合成对象键',
+    'Full path per level': '完整层级路径',
+    'Innermost level only': '仅最末层级',
+    'Nested objects': '嵌套对象',
+    'Key separator': '层级分隔符',
+    'Joins the levels of one key, e.g. 收入项/固定工资/基本工资':
+      '连接同一个键的各层级，例如 收入项/固定工资/基本工资',
+    'Blank header cells inherit the level above them, so a parent written once still reaches every column it covers. Keys stay unique: a repeat gains its parent level, then a numeric suffix.':
+      '空白的表头单元格继承上一行的层级，因此只写一次的父级仍能覆盖它跨的所有列。键保持唯一：重复时先补父级，再追加数字后缀。',
     // — get-secret form —
     'Credentials this node fetches': '本节点获取的凭证',
     'Pick a credential…': '选择凭证…',

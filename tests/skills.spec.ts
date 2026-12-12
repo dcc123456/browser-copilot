@@ -209,7 +209,10 @@ describe('built-in skill instruction budget', () => {
     // 9538, so measured headroom is 62). The save-local row and note now state
     // the configured-folder / save-card / unattended order; the guide was
     // tightened to keep the margin rather than lower this guard. The hard cap
-    // above still blocks silent truncation.)
+    // above still blocks silent truncation. The parse-excel paragraph gained the
+    // multi-level-header parameters (9708 over the cap); the duplicated
+    // collect-then-export recipe was merged back into the collection section,
+    // bringing the guide to 9516 (headroom 84).)
     const generator = BUILT_IN_SKILLS.find((s) => s.id === 'builtin-workflow-generator')!
     expect(MAX_INSTRUCTIONS_LENGTH - generator.instructions.length).toBeGreaterThanOrEqual(60)
   })

@@ -705,6 +705,21 @@ const SCHEMA_OVERRIDES: Readonly<Record<string, Record<string, unknown>>> = {
       type: 'boolean',
       description: 'Treat the first row as object keys (default true).',
     },
+    headerRows: {
+      type: 'number',
+      description: 'Rows that together form the header, 1-10 (default 1); merged cells expand.',
+    },
+    headerKeyMode: {
+      type: 'string',
+      enum: ['path', 'leaf', 'nested'],
+      description:
+        'Key shape for those rows: path = levels joined (`收入项/基本工资`), leaf = innermost ' +
+        '(ancestors on collision), nested = one object per level.',
+    },
+    headerKeySeparator: {
+      type: 'string',
+      description: 'Level joiner for path/leaf (default `/`).',
+    },
     variableName: {
       type: 'string',
       description: 'OUTPUT: object rows keyed by the header row (default `lastExcelRows`).',

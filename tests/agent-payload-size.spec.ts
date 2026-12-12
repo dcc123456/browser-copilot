@@ -185,7 +185,10 @@ const MAX_CATALOG_CHARS = 36_000
  */
 // Raised 63_750 → 64_400 with the round-1 budget for `goal_complete` (the
 // completion tool rides the core surface in workflow generation too).
-const MAX_WORKFLOW_ROUND1_CHARS = 64_400
+// Raised 64_400 → 64_700 for the `parse-excel` multi-level-header params
+// (headerRows / headerKeyMode / headerKeySeparator, ~+450 chars; the wording was
+// compacted to ~+264 first, measured 64_664).
+const MAX_WORKFLOW_ROUND1_CHARS = 64_700
 /**
  * The real per-round ceiling: one declared category on top of round 1. The
  * largest (`interaction`, 13 schemas) measures ~37.6k; the smallest (`general`)
@@ -232,7 +235,8 @@ const MAX_WORKFLOW_CATEGORY_PAYLOAD_CHARS = 39_800
  * measured 63_709).
  */
 // Raised 63_750 → 64_400 with the round-1 budget for `goal_complete`.
-const MAX_WORKFLOW_ALL_CATEGORIES_PAYLOAD_CHARS = 64_400
+// Raised 64_400 → 64_700 with the round-1 budget (`parse-excel` header params).
+const MAX_WORKFLOW_ALL_CATEGORIES_PAYLOAD_CHARS = 64_700
 /**
  * Absolute worst case: every category plus both escape hatches loaded. Stays
  * loaded for the rest of the conversation, so this is a per-round cost, not a
@@ -265,8 +269,9 @@ const MAX_WORKFLOW_ALL_CATEGORIES_PAYLOAD_CHARS = 64_400
  * the new `outputVariables` entry have no cheaper home.
  */
 // Raised 65_800 → 66_600 with the round-1 budget for `goal_complete`
-// (measured 66_267 with both escape hatches loaded).
-const MAX_WORKFLOW_FULL_PAYLOAD_CHARS = 66_600
+// (measured 66_267 with both escape hatches loaded). Raised 66_600 → 66_800 with
+// the round-1 budget (`parse-excel` header params — measured 66_741).
+const MAX_WORKFLOW_FULL_PAYLOAD_CHARS = 66_800
 /**
  * The guardrails that matter, expressed as ratios against full auto. Round 1
  * now deliberately carries EVERY operator schema, so workflow runs several

@@ -505,6 +505,14 @@ const REQUIREMENTS: Readonly<Record<string, RequirementSet>> = {
         'file-path',
       ])
       if (enumProblem) return enumProblem
+      const headerRows = Number(data['headerRows'] ?? 1)
+      if (!Number.isInteger(headerRows) || headerRows < 1 || headerRows > 10) {
+        return 'headerRows 必须是 1–10 的整数（共同构成表头的行数）'
+      }
+      const headerKeyMode = String(data['headerKeyMode'] ?? 'path')
+      if (!['path', 'leaf', 'nested'].includes(headerKeyMode)) {
+        return 'headerKeyMode 只能是 path、leaf 或 nested'
+      }
       if (data['sourceMode'] === 'workflow-file' && !isFilled(data['fileVariable'])) {
         return 'workflow-file 模式必须给出 fileVariable（存放 Excel/CSV 文件的变量名）'
       }
