@@ -99,7 +99,9 @@ describe('runner file-path source', () => {
 
   it('fails with UPLOAD_NO_MATCHING_FILE when this run did not download it', async () => {
     const captured: CapturedFile[][] = []
-    const registry = createExecutors(makeDeps(makeDriver(downloads, captured)))
+    const saved = downloads.filter((entry) => entry.path !== null)
+    const registry = createExecutors(makeDeps(makeDriver(saved, captured)))
+    const started = Date.now()
     await expect(
       registry['upload-file']!(
         { sourceMode: 'file-path', filePath: 'reports/missing.csv', selector: '#report' },
@@ -107,6 +109,32 @@ describe('runner file-path source', () => {
       ),
     ).rejects.toMatchObject({ code: 'UPLOAD_NO_MATCHING_FILE' })
     expect(captured).toHaveLength(0)
+    // Nothing was still downloading, so the settle budget is never spent.
+    expect(Date.now() - started).toBeLessThan(1_000)
+  })
+
+  it('waits for a download that is still being written to disk', async () => {
+    const inflight: RecordedDownloadInfo[] = [
+      { filename: 'late.csv', path: null, url: 'https://x/late.csv', lastModified: 1_000 },
+    ]
+    const registry = createExecutors(makeDeps(makeDriver(inflight)))
+    const ctx = makeCtx()
+    const pending = registry['parse-excel']!(
+      {
+        sourceMode: 'file-path',
+        filePath: 'late.csv',
+        hasHeader: true,
+        variableName: 'lastExcelRows',
+        rawVariableName: 'lastExcelRawRows',
+      },
+      ctx,
+    )
+    setTimeout(() => inflight.splice(0, 1, { ...inflight[0]!, path: csvPath }), 400)
+    await expect(pending).resolves.toBeNull()
+    expect(ctx.variables['lastExcelRows']).toEqual([
+      { name: 'A', amount: '1' },
+      { name: 'B', amount: '2' },
+    ])
   })
 
   it('rejects an absolute path before reading any download', async () => {

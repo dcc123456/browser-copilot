@@ -1543,6 +1543,10 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
     return runRaw(op, ctx)
   }
 
+  /** An in-run download is saved asynchronously; give it a moment before failing. */
+  const RUNNER_DOWNLOAD_WAIT_MS = 10_000
+  const RUNNER_DOWNLOAD_POLL_MS = 250
+
   /**
    * Mirrors the extension's latest-download source: pick the newest saved
    * download matching accept/filePattern. There is no picker to fall back to
@@ -1601,7 +1605,9 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
   /**
    * The `file-path` source headless: the path names a file this run downloaded.
    * A nested path falls back to the flat saved file name — the Runner keeps no
-   * directory structure of the user's browser download folder.
+   * directory structure of the user's browser download folder. The lookup is
+   * polled because `driver` saves a download asynchronously, so the click that
+   * started it has usually not finished by the time this node runs.
    */
   const downloadPathFile = async (
     data: Record<string, unknown>,
@@ -1620,15 +1626,38 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
         selector ? { selector } : undefined,
       )
     }
-    const found = findDownloadedFileByPath(savedDownloadCandidates(), wanted, {
-      flatBasenameFallback: true,
-    })
+    const started = Date.now()
+    const deadline = started + RUNNER_DOWNLOAD_WAIT_MS
+    const lookup = () =>
+      findDownloadedFileByPath(savedDownloadCandidates(), wanted, { flatBasenameFallback: true })
+    let found = lookup()
+    // Only a download still being written to disk is worth waiting for; a path
+    // this run never downloaded would burn the whole budget before failing.
+    while (
+      !found &&
+      Date.now() < deadline &&
+      !ctx.signal.aborted &&
+      driver.listDownloads().some((entry) => entry.path === null)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, RUNNER_DOWNLOAD_POLL_MS))
+      found = lookup()
+    }
+    const waitedMs = Date.now() - started
     if (!found) {
+      const recorded = savedDownloadCandidates().map((entry) => entry.relativePath)
+      const sameName = recorded.filter(
+        (path) =>
+          path.slice(path.lastIndexOf('/') + 1) === wanted.slice(wanted.lastIndexOf('/') + 1),
+      )
       throw new UploadFileError(
         'UPLOAD_NO_MATCHING_FILE',
         `${blockLabel}: "${wanted}" was not downloaded in this run ` +
-          `(${driver.listDownloads().length} download(s) recorded). The headless server cannot ` +
-          "read the extension's download folder; download the file in this run or use workflow-file.",
+          `(${driver.listDownloads().length} download(s) recorded${waitedMs > 0 ? `, waited ${waitedMs} ms` : ''}). ` +
+          (sameName.length > 0
+            ? `These saved paths share its file name: ${sameName.slice(0, 5).join(', ')}.`
+            : `Saved this run: ${recorded.slice(0, 5).join(', ') || 'nothing'}.`) +
+          " The headless server cannot read the extension's download folder; download the " +
+          'file in this run or use workflow-file.',
         selector ? { selector } : undefined,
       )
     }

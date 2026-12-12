@@ -6,14 +6,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Op, OpResult } from '../src/lib/ops'
 import type { WorkflowExecCtx } from '../src/background/workflow-engine/executors'
-import type { DownloadedPathFile } from '../src/lib/download-dir'
+import type { DownloadPathLookup, DownloadedPathFile } from '../src/lib/download-dir'
 
 const execMock = vi.fn<(op: Op) => Promise<OpResult>>()
 vi.mock('../src/background/driver', () => ({
   execOnActiveTab: (op: Op) => execMock(op),
 }))
 
-const readMock = vi.fn<(path: string) => Promise<DownloadedPathFile | null>>()
+const readMock = vi.fn<(path: string) => Promise<DownloadPathLookup>>()
 vi.mock('../src/lib/download-dir', () => ({
   listDownloadedFileCandidates: vi.fn(async () => ({ candidates: [], scanned: [], skipped: [] })),
   readDownloadedFileAtPath: (path: string) => readMock(path),
@@ -40,6 +40,22 @@ function found(relativePath: string, text: string, mimeType = 'text/csv'): Downl
     file: new File([text], name, { type: mimeType }),
     source: 'configured-download-dir',
     relativePath,
+  }
+}
+
+/** The shape `readDownloadedFileAtPath` reports: a hit, or the diagnosis of a miss. */
+function lookup(
+  file: DownloadedPathFile | null,
+  extra: Partial<DownloadPathLookup> = {},
+): DownloadPathLookup {
+  return {
+    file,
+    scanned: ['configured download folder'],
+    skipped: [],
+    configuredRootMissing: false,
+    nearMatches: [],
+    waitedMs: 0,
+    ...extra,
   }
 }
 
@@ -75,7 +91,7 @@ describe('upload-file file-path mode', () => {
   }
 
   it('uploads exactly the file at the relative path', async () => {
-    readMock.mockResolvedValue(found('reports/2026-10/sales.csv', 'exact bytes'))
+    readMock.mockResolvedValue(lookup(found('reports/2026-10/sales.csv', 'exact bytes')))
     await expect(EXECUTORS['upload-file']!(nodeData(), ctx())).resolves.toBeNull()
 
     expect(readMock).toHaveBeenCalledWith('reports/2026-10/sales.csv')
@@ -87,7 +103,7 @@ describe('upload-file file-path mode', () => {
   })
 
   it('interpolates the path before resolving it', async () => {
-    readMock.mockResolvedValue(found('reports/2026-10/sales.csv', 'x'))
+    readMock.mockResolvedValue(lookup(found('reports/2026-10/sales.csv', 'x')))
     await EXECUTORS['upload-file']!(
       nodeData({ filePath: 'reports/{{year}}-{{month}}/sales.csv' }),
       ctx({ year: '2026', month: '10' }),
@@ -96,7 +112,7 @@ describe('upload-file file-path mode', () => {
   })
 
   it('fails with UPLOAD_NO_MATCHING_FILE when the file is absent', async () => {
-    readMock.mockResolvedValue(null)
+    readMock.mockResolvedValue(lookup(null))
     await expect(EXECUTORS['upload-file']!(nodeData(), ctx())).rejects.toMatchObject({
       code: 'UPLOAD_NO_MATCHING_FILE',
     })
@@ -125,7 +141,7 @@ describe('parse-excel file-path mode', () => {
   }
 
   it('parses the spreadsheet at the relative path', async () => {
-    readMock.mockResolvedValue(found('downloads/orders.csv', 'name,amount\nA,1\nB,2'))
+    readMock.mockResolvedValue(lookup(found('downloads/orders.csv', 'name,amount\nA,1\nB,2')))
     const c = ctx()
     await expect(EXECUTORS['parse-excel']!(nodeData(), c)).resolves.toBeNull()
 
@@ -136,7 +152,7 @@ describe('parse-excel file-path mode', () => {
   })
 
   it('fails with UPLOAD_NO_MATCHING_FILE when the file is absent', async () => {
-    readMock.mockResolvedValue(null)
+    readMock.mockResolvedValue(lookup(null))
     await expect(EXECUTORS['parse-excel']!(nodeData(), ctx())).rejects.toMatchObject({
       code: 'UPLOAD_NO_MATCHING_FILE',
     })

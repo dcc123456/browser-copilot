@@ -64,6 +64,26 @@ describe('runner parse-excel', () => {
     expect(ctx.variables['lastExcelRawRows']).toHaveLength(3)
   })
 
+  it('applies the multi-level header parameters to the stored rows', async () => {
+    const registry = createExecutors(makeDeps(driver))
+    const ctx = makeCtx({
+      lastFile: csvArtifact('收入,收入,扣除\n固定,浮动,\n基本工资,绩效奖金,社保\n1,2,3'),
+    })
+    await registry['parse-excel']!(
+      {
+        sourceMode: 'workflow-file',
+        fileVariable: 'lastFile',
+        headerRows: 3,
+        variableName: 'lastExcelRows',
+        rawVariableName: 'lastExcelRawRows',
+      },
+      ctx,
+    )
+    expect(ctx.variables['lastExcelRows']).toEqual([
+      { '收入/固定/基本工资': '1', '收入/浮动/绩效奖金': '2', '扣除/社保': '3' },
+    ])
+  })
+
   it('fails user-select mode explicitly in the headless server', async () => {
     const registry = createExecutors(makeDeps(driver))
     await expect(

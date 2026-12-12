@@ -106,6 +106,7 @@ import {
   listDownloadedFileCandidates,
   readDownloadedFileAtPath,
   writeFileToDownloadDir,
+  type DownloadPathLookup,
   type SavePickerPayload,
 } from '../../lib/download-dir'
 import { aiAgent } from './ai-agent-executor'
@@ -2606,14 +2607,20 @@ async function downloadPathFile(
     )
   }
   ctx.emit('status', `${blockLabel}: reading ${wanted} from the download folder…`)
-  const found = await readDownloadedFileAtPath(wanted)
+  const lookup = await readDownloadedFileAtPath(wanted, { signal: ctx.signal })
+  const found = lookup.file
   if (!found) {
     throw new UploadFileError(
       'UPLOAD_NO_MATCHING_FILE',
-      `${blockLabel}: "${wanted}" was not found in the configured download folder or the ` +
-        'internal downloads folder. Pick the file again in the block form, or put it there.',
+      `${blockLabel}: ${describeDownloadPathMiss(wanted, lookup)}`,
       selector ? { selector } : undefined,
     )
+  }
+  if (found.relativePath !== wanted) {
+    ctx.emit('info', `${blockLabel}: matched ${found.relativePath} by file name`)
+  }
+  if (lookup.waitedMs > 0) {
+    ctx.emit('info', `${blockLabel}: waited ${lookup.waitedMs} ms for the file to appear`)
   }
   try {
     return await artifactFromFile(found.file, 'download')
@@ -2624,6 +2631,39 @@ async function downloadPathFile(
       selector ? { selector } : undefined,
     )
   }
+}
+
+/**
+ * Turns a failed download-path lookup into the reason the user can act on. The
+ * four causes look identical through `UPLOAD_NO_MATCHING_FILE` — no configured
+ * folder, a revoked handle, a wrong relative path, and a download that never
+ * landed — so the message names the scanned roots and any same-named file.
+ */
+function describeDownloadPathMiss(wanted: string, lookup: DownloadPathLookup): string {
+  if (lookup.configuredRootMissing) {
+    return (
+      `"${wanted}" could not be read: no download folder is configured in Settings, and the ` +
+      "browser's own download folder is not readable from an extension. Point Settings → " +
+      'Download folder at that folder, or hand the file over through a variable (workflow-file mode).'
+    )
+  }
+  const basename = wanted.slice(wanted.lastIndexOf('/') + 1)
+  return joinReadableLines([
+    `"${wanted}" was not found.`,
+    lookup.scanned.length > 0
+      ? `Scanned: ${lookup.scanned.join(', ')}.`
+      : 'No download folder was readable.',
+    lookup.skipped.length > 0 ? `Skipped: ${lookup.skipped.join('; ')}.` : '',
+    lookup.waitedMs > 0 ? `Waited ${lookup.waitedMs} ms for it to appear.` : '',
+    lookup.nearMatches.length > 0
+      ? `Same-named files exist: ${lookup.nearMatches.slice(0, 5).join(', ')}. Use one of those paths.`
+      : `No file named "${basename}" exists in the scanned folders.`,
+    'Or pick the file with "Browse downloads" in the block form.',
+  ])
+}
+
+function joinReadableLines(lines: readonly string[]): string {
+  return lines.filter((line) => line.trim() !== '').join(' ')
 }
 
 const uploadFileExec: BlockExecutor = async (data, ctx) => {

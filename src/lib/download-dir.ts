@@ -133,15 +133,6 @@ export interface DownloadScanOptions {
 const CONFIGURED_DIR_LABEL = 'configured download folder'
 const INTERNAL_DIR_LABEL = 'internal downloads folder'
 
-async function canReadDirectory(handle: FileSystemDirectoryHandle): Promise<boolean> {
-  try {
-    return (await handle.queryPermission({ mode: 'read' })) === 'granted'
-  } catch {
-    // Permission API unavailable — let enumeration itself decide.
-    return true
-  }
-}
-
 interface ScanAccumulator {
   candidates: DownloadedFileCandidate[]
   truncated: boolean
@@ -221,20 +212,21 @@ export async function listDownloadedFileCandidates(
     try {
       await collectFiles(dir, source, '', 0, options, accumulator)
       scanned.push(label)
-    } catch {
-      skipped.push(`${label} (could not be read)`)
+    } catch (error) {
+      const name = (error as { name?: string } | undefined)?.name ?? ''
+      skipped.push(
+        name === 'NotAllowedError' || name === 'SecurityError'
+          ? `${label} (permission lost; reconnect the folder in Settings)`
+          : `${label} (could not be read)`,
+      )
     }
   }
 
+  // No `queryPermission` gate here: the attempt itself decides, because that API
+  // reports `denied` in a service worker for handles that still read fine.
   const configured = await getDownloadDir()
   if (configured) {
-    if (await canReadDirectory(configured)) {
-      await collectRoot(configured, 'configured-download-dir', CONFIGURED_DIR_LABEL)
-    } else {
-      skipped.push(
-        `${CONFIGURED_DIR_LABEL} (read permission not granted; reconnect it in Settings)`,
-      )
-    }
+    await collectRoot(configured, 'configured-download-dir', CONFIGURED_DIR_LABEL)
   }
 
   const internal = await getUnattendedDownloadDir(false)
@@ -255,23 +247,111 @@ export interface DownloadedPathFile {
   relativePath: string
 }
 
+/** One `file-path` read: the hit (when there is one) plus why it missed. */
+export interface DownloadPathLookup {
+  file: DownloadedPathFile | null
+  /** Root labels that were readable. */
+  scanned: string[]
+  /** Root labels that could not be read, with the reason. */
+  skipped: string[]
+  /** True when no download folder is configured in Settings at all. */
+  configuredRootMissing: boolean
+  /** Other paths with the same file name; a tie is never guessed. */
+  nearMatches: string[]
+  /** Milliseconds spent waiting for the file to land. */
+  waitedMs: number
+}
+
+export interface DownloadPathReadOptions {
+  /** Keep looking while an earlier step's download finishes. Default 10s, `0` to skip. */
+  waitMs?: number
+  /** Stops the wait as soon as the run is canceled. */
+  signal?: AbortSignal
+  /** Match by file name inside the roots when the exact path misses. Default true. */
+  basenameFallback?: boolean
+}
+
+const PATH_WAIT_MS = 10_000
+const PATH_POLL_MS = 250
+
+type ResolveOutcome =
+  | { status: 'found'; file: DownloadedPathFile }
+  | { status: 'missing' }
+  | { status: 'unreadable'; reason: string }
+
+/**
+ * Attributes a failed read to a cause the user can act on. `NotFoundError` means
+ * the path simply is not there; anything else is the handle being unusable.
+ */
+function resolveOutcome(error: unknown): ResolveOutcome {
+  const name = (error as { name?: string } | undefined)?.name ?? ''
+  if (name === 'NotFoundError') return { status: 'missing' }
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return {
+      status: 'unreadable',
+      reason: `${name}: permission lost; reconnect the folder in Settings`,
+    }
+  }
+  return { status: 'unreadable', reason: name || 'could not be read' }
+}
+
 /**
  * Read one file by its download-relative path. The configured folder wins over
- * the internal one, mirroring the latest-download scan order. Returns null for
- * an invalid path or when neither root holds it.
+ * the internal one, mirroring the latest-download scan order.
+ *
+ * The attempt itself decides readability: `queryPermission` is unreliable in a
+ * service worker (it can report `denied` for a handle that still reads fine —
+ * the write path already learned this), so pre-checking it turned reachable
+ * files into "not found". A miss additionally retries until the wait budget is
+ * spent (an earlier click may still be downloading) and falls back to a unique
+ * file-name match, the same rule the Runner applies.
  */
 export async function readDownloadedFileAtPath(
   rawPath: string,
-): Promise<DownloadedPathFile | null> {
+  options: DownloadPathReadOptions = {},
+): Promise<DownloadPathLookup> {
   const relativePath = normalizeDownloadFilePath(rawPath)
-  if (!relativePath) return null
+  const scanned: string[] = []
+  const skipped: string[] = []
+  const configured = await getDownloadDir()
+  const internal = await getUnattendedDownloadDir(false)
+  const lookup: DownloadPathLookup = {
+    file: null,
+    scanned,
+    skipped,
+    configuredRootMissing: configured === null,
+    nearMatches: [],
+    waitedMs: 0,
+  }
+  if (!relativePath) return lookup
+
+  const roots = [
+    configured && {
+      dir: configured,
+      label: CONFIGURED_DIR_LABEL,
+      source: 'configured-download-dir' as const,
+    },
+    internal && {
+      dir: internal,
+      label: INTERNAL_DIR_LABEL,
+      source: 'internal-download-dir' as const,
+    },
+  ].filter(
+    (
+      root,
+    ): root is {
+      dir: FileSystemDirectoryHandle
+      label: string
+      source: DownloadedPathFile['source']
+    } => Boolean(root),
+  )
+
   const segments = relativePath.split('/')
   const filename = segments[segments.length - 1]!
-
   const resolveIn = async (
     root: FileSystemDirectoryHandle,
     source: DownloadedPathFile['source'],
-  ): Promise<DownloadedPathFile | null> => {
+  ): Promise<ResolveOutcome> => {
     try {
       let directory = root
       for (const segment of segments.slice(0, -1)) {
@@ -279,21 +359,74 @@ export async function readDownloadedFileAtPath(
       }
       await waitForDirectoryWrite(root, relativePath)
       const handle = await directory.getFileHandle(filename, { create: false })
-      return { file: await handle.getFile(), source, relativePath }
-    } catch {
-      return null
+      return { status: 'found', file: { file: await handle.getFile(), source, relativePath } }
+    } catch (error) {
+      return resolveOutcome(error)
     }
   }
 
-  const configured = await getDownloadDir()
-  if (configured && (await canReadDirectory(configured))) {
-    const found = await resolveIn(configured, 'configured-download-dir')
-    if (found) return found
+  const readable = new Map<(typeof roots)[number], ResolveOutcome>()
+  for (const root of roots) {
+    const outcome = await resolveIn(root.dir, root.source)
+    readable.set(root, outcome)
+    if (outcome.status === 'unreadable') {
+      skipped.push(`${root.label} (${outcome.reason})`)
+    } else {
+      scanned.push(root.label)
+    }
+  }
+  const hit = [...readable.values()].find(
+    (outcome): outcome is Extract<ResolveOutcome, { status: 'found' }> =>
+      outcome.status === 'found',
+  )
+  if (hit) {
+    lookup.file = hit.file
+    return lookup
   }
 
-  const internal = await getUnattendedDownloadDir(false)
-  if (internal) return resolveIn(internal, 'internal-download-dir')
-  return null
+  // A right file under a slightly wrong path is the commonest miss, and one scan
+  // answers it without any waiting; the wait is only for a download still landing.
+  if (options.basenameFallback !== false) {
+    const scan = await listDownloadedFileCandidates({ recursive: true })
+    const sameName = scan.candidates.filter(
+      (candidate) =>
+        candidate.relativePath.slice(candidate.relativePath.lastIndexOf('/') + 1) === filename,
+    )
+    if (sameName.length === 1) {
+      const candidate = sameName[0]!
+      lookup.file = {
+        file: await candidate.getFile(),
+        source: candidate.source,
+        relativePath: candidate.relativePath,
+      }
+      return lookup
+    }
+    lookup.nearMatches = sameName
+      .map((candidate) => candidate.relativePath)
+      .sort((left, right) => left.localeCompare(right))
+  }
+
+  // Nothing readable yet and nothing to wait for: fail fast with the diagnosis.
+  const waitMs = Math.max(0, options.waitMs ?? PATH_WAIT_MS)
+  const pending = roots.filter((root) => readable.get(root)?.status === 'missing')
+  if (waitMs > 0 && pending.length > 0) {
+    const started = Date.now()
+    const deadline = started + waitMs
+    while (Date.now() < deadline && options.signal?.aborted !== true) {
+      await new Promise((resolve) => setTimeout(resolve, PATH_POLL_MS))
+      for (const root of pending) {
+        const outcome = await resolveIn(root.dir, root.source)
+        readable.set(root, outcome)
+        if (outcome.status === 'found') {
+          lookup.waitedMs = Date.now() - started
+          lookup.file = outcome.file
+          return lookup
+        }
+      }
+    }
+    lookup.waitedMs = Date.now() - started
+  }
+  return lookup
 }
 
 /**
