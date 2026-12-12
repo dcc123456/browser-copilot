@@ -106,7 +106,7 @@ import {
 import {
   askSaveViaSidePanel,
   getDownloadDir,
-  resolveTransferMode,
+  getUnattendedDownloadDir,
   writeFileToDownloadDir,
 } from '../lib/download-dir'
 import { inspectImage, preprocessImage, recognizeImage, resolveVisionTarget } from '../lib/vision'
@@ -4207,7 +4207,6 @@ export async function executeTool(
         typeof args.filename === 'string' && args.filename.trim()
           ? args.filename.trim()
           : 'download.txt'
-      const settings = await getSettings()
       const dir = await getDownloadDir()
 
       let hasDir = dir !== null
@@ -4229,20 +4228,26 @@ export async function executeTool(
         })
       }
 
-      // No directory configured: fall back to user confirmation
-      const transfer = resolveTransferMode('auto', settings.downloadAutoSave, hasDir)
-      if (transfer === 'auto' && dir) {
-        const ok = await writeFileToDownloadDir(dir, filename, content)
-        if (ok) return JSON.stringify({ ok: true, savedPath: filename, mode: 'auto' })
-      }
-
-      const res = await askSaveViaSidePanel(filename, { text: content })
+      // No directory configured (or its handle is unusable): ask through the
+      // panel's save-location card. The chat agent only runs while a human is
+      // watching, so this is attended and the card really opens the OS picker.
+      const res = await askSaveViaSidePanel(filename, { text: content }, { interactive: true })
       if (res.canceled)
         return JSON.stringify({ ok: false, canceled: true, error: 'User cancelled.' })
       if (res.ok) return JSON.stringify({ ok: true, savedPath: filename, mode: 'save-as' })
+      // The user picked 「保存到扩展下载目录」, or no panel could answer: write the
+      // extension's own folder instead of dead-ending the tool on a dialog.
+      const internalDir = await getUnattendedDownloadDir()
+      if (internalDir && (await writeFileToDownloadDir(internalDir, filename, content))) {
+        return JSON.stringify({
+          ok: true,
+          savedPath: `browser-copilot-downloads/${filename}`,
+          mode: res.fallback ? 'extension-folder' : 'unattended',
+        })
+      }
       return JSON.stringify({
         ok: false,
-        error: 'Could not open the save dialog. Ask the user to open the side panel and retry.',
+        error: 'Could not save the file: no save location was available.',
       })
     }
 

@@ -362,10 +362,11 @@ describe('the operator bridge records nothing when a step fails', () => {
   })
 
   it('export-data stays record-only during generation, so nothing is written early', async () => {
-    // Deliberate and separate from the above: writing files while GENERATING a
-    // workflow would litter the user's disk with every trial run, so the bridge
-    // records the node and lets the replay do the export. Its empty-table
-    // refusal therefore lives in the executor, exercised at replay.
+    // Deliberate and separate from the above: an export is a bulk data write and
+    // stays a replay-time action, so the bridge records the node and lets the
+    // replay do the export. (The single-value `save-local` no longer shares this
+    // rule: it really runs, because the file is exactly what the user asked for.)
+    // Its empty-table refusal therefore lives in the executor, exercised at replay.
     installChrome([])
 
     const outcome = await executeOperatorNode(

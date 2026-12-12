@@ -289,6 +289,14 @@ export interface WorkflowRunOptions {
    */
   presetInputs?: Readonly<Record<string, unknown>>
   /**
+   * Whether a human is present at the panel (the run was launched from the
+   * side panel / editor and carries a `promptToken`). Threaded onto every block
+   * ctx and forwarded to sub-workflows so `save-local` can ask for a location
+   * instead of writing to the extension's own folder; unattended hosts leave it
+   * unset and get the non-blocking fallback.
+   */
+  interactive?: boolean
+  /**
    * AI takeover (AI 接管): when a block fails, the engine hands that ONE node
    * to the injected hook before failing the run. The hook completes the node's
    * function on the live page (seeing the page through the agent's tools); on
@@ -574,6 +582,7 @@ function buildExecCtx(
   tabMemory: WorkflowExecCtx['tabMemory'],
   requestInput: WorkflowRunOptions['requestInput'],
   presetInputs: WorkflowRunOptions['presetInputs'],
+  interactive: WorkflowRunOptions['interactive'],
 ): WorkflowExecCtx {
   return {
     variables,
@@ -592,6 +601,7 @@ function buildExecCtx(
     ...(attribution ? { attribution } : {}),
     ...(requestInput ? { requestInput } : {}),
     ...(presetInputs ? { presetInputs } : {}),
+    ...(interactive ? { interactive } : {}),
     emit: (kind, text) => onStep(kind, currentId, text),
   }
 }
@@ -648,6 +658,7 @@ async function runCore(
     onSubWorkflow,
     requestInput,
     presetInputs,
+    interactive,
   } = options
 
   // The browser executors are statically imported above. Node-based runners
@@ -1089,6 +1100,7 @@ async function runCore(
       tabMemory,
       requestInput,
       presetInputs,
+      interactive,
     )
     const policy = onErrorPolicy(params)
 
@@ -1982,6 +1994,9 @@ async function runCore(
       // A child's parameter prompt belongs to the same attended run, so the
       // dialog the parent would have shown answers the child too.
       ...(requestInput ? { requestInput } : {}),
+      // Attendance is a property of the run, not of one workflow: a child
+      // `save-local` must ask the same panel its parent would.
+      ...(interactive ? { interactive } : {}),
       // Keep one trace spanning the full parent→child nesting (P3).
       onSubWorkflow,
       onStep: onStep ? (kind, nodeId, text) => onStep(kind, nodeId, `[子] ${text}`) : undefined,

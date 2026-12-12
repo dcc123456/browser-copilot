@@ -401,11 +401,12 @@ export const TOOL_SECTIONS: ToolSection[] = [
  *
  * The bucket comes from {@link operatorExecClass}, NOT from the block's palette
  * category, because the two disagree in both directions: `proxy` /
- * `browser-event` / `save-local` are catalogued under `browser` but only ever
- * RECORD a node, while `conditions` / `clipboard` / `delay` are catalogued
- * under `conditions` / `general` but genuinely run. Keying the "acts on your
- * page" warning off the palette category therefore warned about tools that do
- * nothing and stayed silent about tools that act.
+ * `browser-event` are catalogued under `browser` but only ever RECORD a node,
+ * while `conditions` / `clipboard` / `delay` are catalogued under `conditions` /
+ * `general` but genuinely run. Keying the "acts on your page" warning off the
+ * palette category therefore warned about tools that do nothing and stayed
+ * silent about tools that act. `save-local` used to be in the record-only
+ * bucket too; it now really writes (see `lib/workflow/operator-class`).
  */
 export const OPERATOR_META: ToolMeta[] = BLOCK_CATALOG.filter(
   (entry) => !entry.cloud && !entry.disableEdit,

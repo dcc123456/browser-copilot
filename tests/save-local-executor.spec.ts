@@ -39,13 +39,17 @@ import { BLOCK_BY_ID } from '../src/lib/workflow/blocks/palette'
 // Indexed access is `BlockExecutor | undefined` under noUncheckedIndexedAccess.
 const saveLocal = EXECUTORS['save-local']!
 
-function makeCtx(): { ctx: WorkflowExecCtx; emit: ReturnType<typeof vi.fn> } {
+function makeCtx(options: { interactive?: boolean } = {}): {
+  ctx: WorkflowExecCtx
+  emit: ReturnType<typeof vi.fn>
+} {
   const emit = vi.fn((_kind: 'status' | 'result' | 'error' | 'info', _text: string) => {})
   const ctx: WorkflowExecCtx = {
     variables: {},
     refData: undefined,
     signal: new AbortController().signal,
     emit: emit as unknown as WorkflowExecCtx['emit'],
+    ...(options.interactive ? { interactive: true } : {}),
   }
   return { ctx, emit }
 }
@@ -72,9 +76,11 @@ afterEach(() => {
   vi.mocked(getDownloadDir).mockReset()
   vi.mocked(writeFileToDownloadDir).mockReset()
   vi.mocked(askSaveViaSidePanel).mockReset()
+  vi.mocked(getUnattendedDownloadDir).mockReset()
   vi.mocked(getDownloadDir).mockImplementation(async () => null)
   vi.mocked(writeFileToDownloadDir).mockImplementation(async () => true)
   vi.mocked(askSaveViaSidePanel).mockImplementation(async () => ({ ok: false, canceled: true }))
+  vi.mocked(getUnattendedDownloadDir).mockImplementation(async () => null)
 })
 
 describe('save-local executor: silent save to configured directory', () => {
@@ -268,5 +274,48 @@ describe('an unattended replay with nobody to answer the picker', () => {
       'PNGDATA',
     )
     expect(emit.mock.calls.some((call) => String(call[1]).includes('无人值守'))).toBe(true)
+    // An unattended context must tell the panel not to render a card.
+    expect(askSaveViaSidePanel).toHaveBeenCalledWith(
+      'promo_image_1.png',
+      { text: 'PNGDATA' },
+      {
+        interactive: false,
+      },
+    )
+  })
+})
+
+describe('an attended run with no configured download folder', () => {
+  it('forwards interactive:true so the panel can show the save-location card', async () => {
+    vi.mocked(getDownloadDir).mockResolvedValueOnce(null)
+    vi.mocked(askSaveViaSidePanel).mockResolvedValueOnce({ ok: true, canceled: false })
+    const { ctx } = makeCtx({ interactive: true })
+
+    await saveLocal({ value: '报告正文', filename: 'report.txt', saveMode: 'auto' }, ctx)
+
+    expect(askSaveViaSidePanel).toHaveBeenCalledWith(
+      'report.txt',
+      { text: '报告正文' },
+      { interactive: true },
+    )
+    expect(getUnattendedDownloadDir).not.toHaveBeenCalled()
+  })
+
+  it('writes the extension folder when the user chooses it, without claiming 无人值守', async () => {
+    vi.mocked(getDownloadDir).mockResolvedValueOnce(null)
+    vi.mocked(askSaveViaSidePanel).mockResolvedValueOnce({
+      ok: false,
+      canceled: false,
+      fallback: true,
+    })
+    vi.mocked(getUnattendedDownloadDir).mockResolvedValueOnce(configuredDir)
+    const { ctx, emit } = makeCtx({ interactive: true })
+
+    await saveLocal({ value: '报告正文', filename: 'report.txt', saveMode: 'auto' }, ctx)
+
+    expect(writeFileToDownloadDir).toHaveBeenCalledWith(configuredDir, 'report.txt', '报告正文')
+    const lines = emit.mock.calls.map((call) => String(call[1]))
+    expect(lines.some((line) => line.includes('已保存到扩展下载目录'))).toBe(true)
+    expect(lines.some((line) => line.includes('无人值守'))).toBe(false)
   })
 })

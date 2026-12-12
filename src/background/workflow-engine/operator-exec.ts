@@ -11,9 +11,13 @@
  *
  *   - Blocks the engine interprets itself (loops, sub-workflows, the trigger):
  *     a single-node call cannot express them.
- *   - Blocks whose side effects the user never asked for (real HTTP requests,
- *     notifications, disk writes, nested agent runs). Firing those during a
- *     drafting session would be a surprise, so they are recorded with a note.
+ *   - Blocks whose side effects are outside the task the user asked for (real
+ *     HTTP requests, notifications, data-store writes, nested agent runs).
+ *     Firing those during a drafting session would be a surprise, so they are
+ *     recorded with a note.
+ *
+ * `save-local` is NOT in the second group: the file it writes is exactly what
+ * the user asked for, so it really runs and the save card asks where it goes.
  *
  * Failure is reported, never thrown: the caller records nothing and hands the
  * error back to the model so it can correct itself.
@@ -79,6 +83,13 @@ export interface OperatorExecDeps {
   variables?: Record<string, unknown>
   /** Called when a navigation block pins a new tab, so later calls follow it. */
   setTab?: (tabId: number) => void
+  /**
+   * Whether a human is present to answer a prompt (the save-location card).
+   * Defaults to `true`: every caller of this bridge (generation, node fix,
+   * operator advise) is an attended, model-driven session. A caller with no
+   * panel sets it to `false` explicitly.
+   */
+  interactive?: boolean
   /** Executor registry override, for tests. Defaults to the real registry. */
   executors?: Record<string, BlockExecutor>
   /**
@@ -120,6 +131,8 @@ function buildCtx(
     variables: deps.variables ?? {},
     refData: undefined,
     signal: deps.signal,
+    // Attended by default: the bridge only ever runs inside a live model turn.
+    interactive: deps.interactive !== false,
     emit: (_kind, text) => {
       if (text) lines.push(text)
     },

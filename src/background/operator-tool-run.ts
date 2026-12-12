@@ -591,6 +591,9 @@ function rewriteForRecording(
     variables,
     setTab: (tabId) => pinnedTab.set(conversationId, tabId),
     ...(input.executors ? { executors: input.executors } : {}),
+    // Generation runs inside a live panel turn: a `save-local` step may ask the
+    // user where the file goes.
+    interactive: true,
   })
 
   if (outcome.status === 'failed') {

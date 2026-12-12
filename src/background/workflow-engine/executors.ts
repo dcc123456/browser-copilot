@@ -163,6 +163,14 @@ export interface WorkflowExecCtx {
    */
   getRunLog?: () => string[]
   /**
+   * Whether a human is present to answer a prompt (the save-location card).
+   * Set by the run layer from the run's `promptToken`: only a panel/editor-run
+   * run carries one, and unattended hosts (bridge replay, scheduler, harness)
+   * leave it undefined. `save-local` uses it to ask instead of writing to the
+   * extension's own folder behind the user's back.
+   */
+  interactive?: boolean
+  /**
    * Interactive `parameter-prompt`: ask the page that launched the run for the
    * declared values and wait for the dialog. Absent on unattended hosts, where
    * the block fills defaults and refuses a missing required input instead.
@@ -1656,8 +1664,11 @@ function base64Body(dataUrl: string): string {
  * set it up precisely so that saving stops asking. That does mean `save-local`'s
  * `saveMode: 'manual'` cannot override it — preserved as-is rather than "fixed",
  * because the opposite change would start prompting everyone who configured a
- * directory. (`resolveTransferMode` in `lib/download-dir` encodes the stricter
- * reading and is what the chat agent's own `save_local` tool consults.)
+ * directory. The chat agent's own `save_local` tool follows the same rule.
+ *
+ * With no directory configured, `ctx.interactive` decides what happens: an
+ * attended run gets the panel's save card, an unattended one is refused
+ * immediately and lands in the extension's own OPFS downloads folder.
  *
  * @returns `'saved'` once a file exists, `'canceled'` when the user dismissed
  *   the picker, `'failed'` when nothing could be written.
@@ -1683,7 +1694,9 @@ async function writeToConfiguredDir(
     ctx.emit('info', '写入配置目录失败，改为询问保存位置')
   }
 
-  const res = await askSaveViaSidePanel(filename, payload)
+  const res = await askSaveViaSidePanel(filename, payload, {
+    interactive: ctx.interactive === true,
+  })
   if (res.canceled) {
     ctx.emit('result', '用户取消了保存')
     return 'canceled'
@@ -1698,9 +1711,17 @@ async function writeToConfiguredDir(
   // 框»). The extension's own OPFS directory always needs neither a gesture nor a
   // permission, so the file is written there and named in the run event; only when
   // even that is unavailable does the step fail loudly, as it must.
+  //
+  // `fallback` means an attended user pressed 「保存到扩展下载目录」 — the same
+  // directory, but the user CHOSE it, so the event must not call the run unattended.
   const unattended = await getUnattendedDownloadDir()
   if (unattended && (await writeFileToDownloadDir(unattended, filename, data))) {
-    ctx.emit('result', `无人值守：已写入扩展本地目录 browser-copilot-downloads/${filename}`)
+    ctx.emit(
+      'result',
+      res.fallback
+        ? `已保存到扩展下载目录 browser-copilot-downloads/${filename}`
+        : `无人值守：已写入扩展本地目录 browser-copilot-downloads/${filename}`,
+    )
     return 'saved'
   }
   ctx.emit('error', '无法弹出保存对话框：请打开侧面板后重试')

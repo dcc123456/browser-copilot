@@ -64,6 +64,13 @@ export interface Messages {
   uploadFileChoose: string
   uploadFileReading: string
 
+  // Save-location card (attended save-local asks where the file goes)
+  saveLocationHeading: ({ fileName }: { fileName: string }) => string
+  saveLocationChoose: string
+  saveLocationExtensionFolder: string
+  saveLocationSaving: string
+  saveLocationFailed: string
+
   // Multi-window picker (unattended window policy = ask)
   windowPickTitle: string
   windowPickHint: string
@@ -1976,6 +1983,11 @@ const en: Messages = {
   uploadFileWaiting: 'The workflow is waiting for you to choose a file.',
   uploadFileChoose: 'Choose file',
   uploadFileReading: 'Reading file…',
+  saveLocationHeading: ({ fileName }) => `Save the file "${fileName}".`,
+  saveLocationChoose: 'Choose save location…',
+  saveLocationExtensionFolder: 'Save to the extension downloads folder',
+  saveLocationSaving: 'Saving…',
+  saveLocationFailed: 'Could not save the file. Try another location or use the extension folder.',
   windowPickTitle: 'Choose a window',
   windowPickHint: 'A background task needs to know which browser window to run in.',
   windowPickBadgeThisPanel: 'This panel',
@@ -3781,6 +3793,11 @@ const zhCN: Messages = {
   uploadFileWaiting: '工作流正在等待你选择文件。',
   uploadFileChoose: '选择文件',
   uploadFileReading: '正在读取文件…',
+  saveLocationHeading: ({ fileName }) => `保存文件「${fileName}」。`,
+  saveLocationChoose: '选择保存位置…',
+  saveLocationExtensionFolder: '保存到扩展下载目录',
+  saveLocationSaving: '正在保存…',
+  saveLocationFailed: '保存失败。请换个位置，或保存到扩展下载目录。',
   windowPickTitle: '选择要操作的窗口',
   windowPickHint: '一个后台任务需要确定在哪个浏览器窗口中执行。',
   windowPickBadgeThisPanel: '本面板',

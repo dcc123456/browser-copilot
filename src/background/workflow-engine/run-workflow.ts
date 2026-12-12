@@ -942,6 +942,10 @@ export async function executeWorkflow(
       ...(opts.stopBefore ? { stopBefore: opts.stopBefore } : {}),
       ...(scope ? { scope } : {}),
       ...(opts.aiTakeover ? { aiTakeover: opts.aiTakeover } : {}),
+      // A human is present exactly when the panel/editor launched this run — the
+      // same run that owns a prompt token. `save-local` asks for a location then
+      // instead of silently writing the extension's own folder.
+      ...(promptToken ? { interactive: true } : {}),
       // Interactive `parameter-prompt`: only a run someone is watching asks.
       ...(promptToken
         ? {

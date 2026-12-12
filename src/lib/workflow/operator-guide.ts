@@ -31,7 +31,7 @@ export const OPERATOR_GUIDE = `# 工作流算子指南（Browser Copilot）
   nth-child 长链与自动 class；录制时逐候选验证命中数，恰一命中者才作 selector。
 - 导航后（new-tab、导致跳转的 event-click/press-key）出现的交互节点，写上
   waitForSelector:true（默认轮询 5 秒；慢页面再加 waitSelectorTimeout），
-  等元素真正出现再操作——比固定延时更稳。
+  等元素出现再操作，比固定延时稳。
 - 选择器拿不准时，把整条业务动作拆细，每步都用最能代表意图的定位方式。
 - "采集列表里每条的详情"类任务：完整迭代 2-3 条（点开一条 → 读取详情字段 →
   go-back 返回列表），结束时停在列表页。重复段会被折叠成元素循环，重放时
@@ -79,8 +79,8 @@ trigger-event 用 event（非 eventName）。
 - \`get-text\` 配 \`multiple:true\` + \`saveData:true\` + \`dataColumn:"<列名>"\`，一次收进整列；
   同序号换列名是补列，循环里按 \`loopIndex\` 分行。
 - 整页正文 / 选中文本 / HTML 用 \`read-page\`；需要理解改写用 \`ai-agent\`（prompt + variableName）。
-- 用 \`export-data\` 导出数据表；\`save-local\` 只存单个值，其 \`value\` 必须是 \`{{引用}}\`
-  （上游产出或导出表），\`filename\` 可声明为输入；大段字面量会被拒绝。
+- 用 \`export-data\` 导出数据表；\`save-local\` 只存单个值，\`value\` 必须是 \`{{引用}}\`，
+  \`filename\` 可声明为输入；大段字面量会被拒绝。
 
 代码节点无 \`vars\`/\`refData\`；用 \`variables\`、\`automa*\`。
 
@@ -168,7 +168,7 @@ get-secret 的代价是每次运行都要用户存着那条凭证。只对密码
 | 抓接口数据 | webhook | general | url, method, headers, body, responseVariable |
 | 识别图片文字/验证码 | ocr | browser | source:'element'\|'variable'\|'page', selector 或 imageVariable |
 | AI 生成内容再填写 | ai-agent → forms | general → 常驻 | 见"固定搭配"2 |
-| 保存单个值 | save-local | browser | value（**必须 \`{{引用}}\`**）, filename；写入配置的下载目录，成功/失败都提示 |
+| 保存单个值 | save-local | browser | value（**必须 \`{{引用}}\`**）, filename；写入下载目录或弹卡片选位置 |
 | 导出数据表 | export-data | general | name, type:'csv'\|'json'\|'plain-text' |
 | 桌面通知 / 执行子工作流 | notification / execute-workflow | general | title+body / workflowId |
 | 运行 JavaScript（**最后手段**，见上） | javascript-code | escape | code, timeout, justification 或 capabilityGap |
@@ -195,8 +195,8 @@ get-secret 的代价是每次运行都要用户存着那条凭证。只对密码
 - forms 读当前值的返回形态：复选框 true/false，多选下拉数组，单选选中值。**不要为了读一个输入框去写代码。**
 - element-exists 有 exists / notExists 两路输出——可有可无的步骤用它跳过，而不是靠报错。
 - ai-agent：prompt, selector(可选), actOnPage, maxToolRounds, variableName。
-- **save-local / export-data 写入「设置 → 下载目录」**，没配置才弹另存为；读不到/表为空/没内容
-  都**直接报错**，照报错改。
+- **save-local / export-data 写入「设置 → 下载目录」**；save-local 没配置时弹卡片选位置，
+  无人值守写扩展目录；读不到/表为空/没内容都**直接报错**，照报错改。
 
 ## 节点取舍：什么是有效步骤
 

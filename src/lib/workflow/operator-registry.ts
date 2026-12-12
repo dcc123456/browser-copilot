@@ -164,7 +164,12 @@ const OVERRIDES: Record<string, OperatorOverride> = {
       '存在',
     ],
   },
-  'save-local': { aiExposure: 'hidden' },
+  // Hidden from the assistant's palette, but it now really runs during
+  // generation (see `lib/workflow/operator-class`). `sideEffect` stays
+  // 'external' because the write still leaves the page's control: a failed step
+  // means the external side effect did not complete, unrelated to whether the
+  // block executes inline.
+  'save-local': { aiExposure: 'hidden', sideEffect: 'external' },
   'parse-excel': {
     semanticPhrases: [
       'parse excel',

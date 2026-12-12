@@ -51,9 +51,6 @@ async function waitForDirectoryWrite(dir: FileSystemDirectoryHandle, path: strin
   await (directoryQueues.get(dir)?.get(path) ?? Promise.resolve()).catch(() => undefined)
 }
 
-/** 导出保存策略：'auto' 跟随全局开关 + 是否配置目录，'force' 强推自动保存，'manual' 始终由用户确认。 */
-export type SaveMode = 'auto' | 'force' | 'manual'
-
 /**
  * 读取已配置的下载目录句柄；未配置或读取失败时返回 `null`。
  */
@@ -73,23 +70,6 @@ export function setDownloadDir(handle: FileSystemDirectoryHandle): Promise<void>
  */
 export function clearDownloadDir(): Promise<void> {
   return deleteDirectoryHandle(DIRECTORY_KEY)
-}
-
-/**
- * 根据保存模式、全局「自动保存」开关、以及是否已配置下载目录，决定本次导出是自动保存
- * 还是转交用户手动确认：
- * - 'manual' 始终转交用户确认（不依赖任何开关）。
- * - 'force' 只要已配置目录就自动保存；未配置（无处可写）则退回手动。
- * - 'auto' 只有在已配置目录 **且** 全局自动保存开启时才自动保存。
- */
-export function resolveTransferMode(
-  saveMode: SaveMode,
-  globalAuto: boolean,
-  hasDir: boolean,
-): 'auto' | 'manual' {
-  if (saveMode === 'manual') return 'manual'
-  if (saveMode === 'force') return hasDir ? 'auto' : 'manual'
-  return hasDir && globalAuto ? 'auto' : 'manual'
 }
 
 /**
@@ -382,43 +362,100 @@ export interface SavePickerPayload {
   base64?: string
 }
 
+/** Message asking the side panel to run the save-location card (background → panel). */
+export const SAVE_PICKER_REQUEST = 'download:save-picker'
+
+/** A save request as it travels to the panel. */
+export interface SavePickerRequestPayload extends SavePickerPayload {
+  /** Echoed by the panel so a stale answer cannot settle a newer request. */
+  requestId: string
+  suggestedName: string
+  /**
+   * Whether a human is expected to answer. A non-interactive request gets an
+   * immediate refusal instead of a card, so an unattended run never waits.
+   */
+  interactive: boolean
+}
+
+/** The request message the background sends; the panel answers {@link SavePickerReply}. */
+export interface SavePickerRequest {
+  type: typeof SAVE_PICKER_REQUEST
+  payload: SavePickerRequestPayload
+}
+
+/** How the panel answered a save request. */
+export interface SavePickerReply {
+  ok: boolean
+  /** True only when the user dismissed the OS save dialog. */
+  canceled?: boolean
+  /** The user chose the extension's own downloads folder instead of picking one. */
+  fallback?: boolean
+}
+
+/** Id for one save request; the panel keys its cards by it. */
+function newSaveRequestId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `save-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
 /**
  * 内部使用 chrome.runtime 发送消息（仅调用时引用，import 本身不触发，
  * 因此在无 chrome 的测试环境中导入本模块不受影响）。
  *
  * Sends a "please pick a save location" request to the side panel, which is the
- * only context that can open `showSaveFilePicker` (it needs a document). The
- * CONTENT travels with the request: the handle the picker returns only exists
- * in the panel, so the panel is the only place the write can happen.
+ * only context that can open `showSaveFilePicker` (it needs a document and a
+ * real user gesture). The CONTENT travels with the request: the handle the
+ * picker returns only exists in the panel, so the panel is the only place the
+ * write can happen.
  *
- * Resolves false/false if the panel is closed or does not answer within 4s, so
- * callers can fall back instead of hanging. Shared by workflow blocks and the
- * chat agent's `save_local` tool.
+ * `interactive` says whether a human is expected to answer (a panel/editor run)
+ * or not (bridge / harness / scheduler). A non-interactive panel refuses
+ * immediately, so the caller falls back without waiting. The timeouts only
+ * matter when a panel exists but never answers: 4 s unattended, 60 s attended
+ * (the card itself auto-answers after 45 s). A missing receiver fails fast,
+ * exactly as before.
+ *
+ * Shared by workflow blocks and the chat agent's `save_local` tool.
  */
 export async function askSaveViaSidePanel(
   suggestedName: string,
   payload: SavePickerPayload,
-): Promise<{ ok: boolean; canceled: boolean }> {
+  options: { interactive?: boolean; timeoutMs?: number } = {},
+): Promise<{ ok: boolean; canceled: boolean; fallback?: boolean }> {
   // No extension context (tests, or a page that imported this module): there is
   // no panel to ask, and touching `chrome` here would throw a ReferenceError
   // inside the executor and fail the whole run instead of the one step.
   if (typeof chrome === 'undefined' || !chrome.runtime) {
     return { ok: false, canceled: false }
   }
+  const interactive = options.interactive === true
+  const timeoutMs = options.timeoutMs ?? (interactive ? 60_000 : 4_000)
+  const request: SavePickerRequest = {
+    type: SAVE_PICKER_REQUEST,
+    payload: {
+      requestId: newSaveRequestId(),
+      suggestedName,
+      ...payload,
+      interactive,
+    },
+  }
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve({ ok: false, canceled: false }), 4000)
-    void chrome.runtime
-      .sendMessage({ type: 'download:save-picker', payload: { suggestedName, ...payload } })
-      .then(
-        (reply) => {
-          clearTimeout(timer)
-          const r = reply as { ok?: boolean; canceled?: boolean } | undefined
-          resolve({ ok: Boolean(r?.ok), canceled: Boolean(r?.canceled) })
-        },
-        () => {
-          clearTimeout(timer)
-          resolve({ ok: false, canceled: false })
-        },
-      )
+    const timer = setTimeout(() => resolve({ ok: false, canceled: false }), timeoutMs)
+    void chrome.runtime.sendMessage(request).then(
+      (reply) => {
+        clearTimeout(timer)
+        const r = reply as Partial<SavePickerReply> | undefined
+        resolve({
+          ok: Boolean(r?.ok),
+          canceled: Boolean(r?.canceled),
+          ...(r?.fallback === true ? { fallback: true } : {}),
+        })
+      },
+      () => {
+        clearTimeout(timer)
+        resolve({ ok: false, canceled: false })
+      },
+    )
   })
 }

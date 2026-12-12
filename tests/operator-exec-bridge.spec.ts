@@ -57,9 +57,10 @@ describe('operatorExecClass', () => {
   it('drives the settings UI warning from the same classification', () => {
     // The settings panel warns about tools that ACT on the page. Keying that off
     // the block's palette category disagreed with reality in both directions:
-    // `proxy` / `browser-event` / `save-local` are catalogued under `browser`
-    // but only record a node, while `conditions` / `clipboard` / `delay` are
-    // catalogued elsewhere but genuinely run.
+    // `proxy` / `browser-event` are catalogued under `browser` but only record a
+    // node, while `conditions` / `clipboard` / `delay` are catalogued elsewhere
+    // but genuinely run. `save-local` acts now too, so it is no longer in the
+    // record-only bucket.
     for (const meta of OPERATOR_META) {
       const blockId = meta.name.replace(/^wf_op_/, '')
       expect(`${blockId}:${meta.category}`).toBe(
@@ -84,6 +85,10 @@ describe('operatorExecClass', () => {
       'delay',
       'wait-connections',
       'ocr',
+      // save-local really writes during generation now (the attended save card
+      // and the unattended extension-folder fallback make that safe); recording
+      // it left the file the task existed to produce unwritten.
+      'save-local',
     ]) {
       expect(`${id}:${operatorExecClass(id)}`).toBe(`${id}:execute`)
     }
@@ -95,7 +100,6 @@ describe('operatorExecClass', () => {
       'while-loop',
       'webhook',
       'notification',
-      'save-local',
       'export-data',
       'ai-agent',
       'parameter-prompt',

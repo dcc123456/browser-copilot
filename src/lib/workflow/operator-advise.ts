@@ -712,6 +712,9 @@ const NEVER_OBSERVED_BLOCK_IDS: ReadonlySet<string> = new Set([
   'close-tab',
   'upload-file',
   'handle-download',
+  // It executes during generation now, but it acts on the disk rather than the
+  // page: running it once to "observe" parameters would only write a file.
+  'save-local',
 ])
 
 /**

@@ -121,6 +121,8 @@ function defaultExecuteNode(
       scope,
       variables: {},
       attribution,
+      // The editor's node fix runs with the user watching: ask before writing.
+      interactive: true,
     })
     if (result.status === 'record-only') return { ok: true }
     if (result.status === 'failed') return { ok: false, error: result.error }

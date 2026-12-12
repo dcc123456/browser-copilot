@@ -19,6 +19,7 @@ import TokensTab from './TokensTab'
 import WorkflowsTab from './WorkflowsTab'
 import WindowPicker from './WindowPicker'
 import UserFilePickerCardHost from './UserFilePickerCard'
+import SaveLocationCardHost from './SaveLocationCard'
 import UpdateCenter from './update/UpdateCenter'
 import { ConfirmHost } from '../ui/confirm'
 import { ToastHost } from '../ui/toast'
@@ -256,64 +257,6 @@ export default function App() {
     return () => window.removeEventListener('bc:open-history', handler)
   }, [])
 
-  // Worker asks the side panel to invoke the native "save as" picker. Only the
-  // panel can do this because it needs a user gesture; the worker then gets
-  // `{ ok }` / `{ ok:false, canceled }` back via sendResponse.
-  useEffect(() => {
-    const type = 'download:save-picker'
-    const handler = (
-      message: {
-        type?: string
-        payload?: { suggestedName?: string; text?: string; base64?: string }
-      },
-      _sender: chrome.runtime.MessageSender,
-      sendResponse: (response?: unknown) => void,
-    ): boolean | undefined => {
-      if (message?.type !== type) return
-      const payload = message.payload
-      void (async () => {
-        // A picked location is not a saved file. The handle the picker returns
-        // exists only in this document, so the write has to happen here — the
-        // worker cannot reach it. (It used to discard the handle and answer
-        // `{ ok: true }` anyway, so every manual save reported success while
-        // writing nothing at all.)
-        let handle: FileSystemFileHandle
-        try {
-          handle = await window.showSaveFilePicker({
-            suggestedName: payload?.suggestedName ?? 'file.txt',
-          })
-        } catch (error) {
-          const canceled = error instanceof DOMException && error.name === 'AbortError'
-          sendResponse({ ok: false, canceled })
-          return
-        }
-        try {
-          const writable = await handle.createWritable()
-          try {
-            if (typeof payload?.base64 === 'string') {
-              const binary = atob(payload.base64)
-              const bytes = new Uint8Array(binary.length)
-              for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
-              await writable.write(bytes)
-            } else {
-              await writable.write(payload?.text ?? '')
-            }
-          } finally {
-            await writable.close()
-          }
-          sendResponse({ ok: true })
-        } catch {
-          // Not a cancel: the user picked a location and the write itself
-          // failed, so the caller must report a failure rather than a save.
-          sendResponse({ ok: false, canceled: false })
-        }
-      })()
-      return true
-    }
-    chrome.runtime.onMessage.addListener(handler)
-    return () => chrome.runtime.onMessage.removeListener(handler)
-  }, [])
-
   return (
     <I18nProvider value={i18n}>
       <nav className="tabs">
@@ -428,6 +371,8 @@ export default function App() {
       <WindowPicker />
       {/* Workflow upload-file blocks in user-select mode ask here for files. */}
       <UserFilePickerCardHost />
+      {/* Attended `save-local` steps ask here where the file goes. */}
+      <SaveLocationCardHost />
       {/* `parameter-prompt` dialog for a workflow this panel started. */}
       <RunInputHost labels={runInputLabels} />
     </I18nProvider>

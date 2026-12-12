@@ -8,11 +8,20 @@
  *   - blocks the engine interprets itself (loops, sub-workflows, the trigger),
  *     because a single-node call cannot express them;
  *   - blocks whose side effects the user never asked for while merely
- *     *drafting* (real HTTP requests, notifications, disk writes, nested agent
- *     runs);
+ *     *drafting* (real HTTP requests, notifications, data-store writes, nested
+ *     agent runs);
  *   - blocks that need a human at the keyboard;
  *   - blocks whose executors are still placeholders, so running them proves
  *     nothing.
+ *
+ * `save-local` is deliberately NOT on that list. The user asks for the file by
+ * name, and generation already operates the page for real; recording the step
+ * means the file it promised never exists, so a downstream step that consumes
+ * it cannot run and the saved output variable is never proven. It runs, and the
+ * executor only writes after the configured download folder / the side panel's
+ * save card / the extension's own downloads folder has been resolved (see
+ * `writeToConfiguredDir`). `export-data` stays record-only: widening the write
+ * surface further is a separate decision.
  *
  * Pure block-id data with no `chrome` dependency, so both the execution bridge
  * (`background/workflow-engine/operator-exec`) and the tool catalogue
@@ -45,13 +54,18 @@ export const ENGINE_INTERPRETED_BLOCK_IDS: ReadonlySet<string> = new Set([
 
 /**
  * Blocks with side effects outside the page. Running these while the user is
- * only *drafting* a workflow would fire real requests / notifications / disk
- * writes, so they are recorded and left for the replay to perform.
+ * only *drafting* a workflow would fire real requests / notifications /
+ * data-store writes, so they are recorded and left for the replay to perform.
+ *
+ * `save-local` used to sit here too, until the user reported that generation
+ * mode never produced the file the workflow existed to save. The attended save
+ * card (`SaveLocationCard`) is what makes running it safe: it asks before any
+ * file is written and falls back to the extension's own folder when nobody can
+ * answer.
  */
 export const SIDE_EFFECT_BLOCK_IDS: ReadonlySet<string> = new Set([
   'webhook',
   'notification',
-  'save-local',
   'save-assets',
   'export-data',
   'insert-data',
@@ -170,7 +184,6 @@ export const RECORD_ONLY_REASONS: Readonly<Record<string, string>> = {
   'loop-breakpoint': 'a breakpoint only means something inside a running loop; recorded only',
   webhook: 'recorded without sending the request — the replay performs it',
   notification: 'recorded without firing the notification — the replay performs it',
-  'save-local': 'recorded without writing to disk — the replay performs it',
   'save-assets': 'recorded without downloading assets — the replay performs it',
   'export-data': 'recorded without exporting — the replay performs it',
   'insert-data': 'recorded without touching the data table — the replay performs it',

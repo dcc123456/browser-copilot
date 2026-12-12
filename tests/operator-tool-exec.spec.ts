@@ -99,6 +99,34 @@ describe('operator calls really operate the page', () => {
     expect(actionNodesOf(draft).map((n) => n.data.blockId)).toEqual(['event-click'])
   })
 
+  it('really runs save-local during generation and still records the node', async () => {
+    // The user-visible bug: save-local was classified record-only, so generation
+    // reported success while no file existed and the node was never proven. The
+    // bridge must now call the executor AND record the node (the recording and
+    // the output-variable backfill live in the executor).
+    const { calls, executors } = okExecutors()
+    executors['save-local'] = async (data) => {
+      calls.push({ blockId: 'save-local', data })
+      return null
+    }
+    const out = await run(
+      'c-save',
+      'wf_op_save-local',
+      { value: '{{reportBody}}', filename: 'report.txt' },
+      { executors },
+    )
+
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.executed).toBe(true)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.blockId).toBe('save-local')
+    expect(calls[0]!.data['value']).toBe('{{reportBody}}')
+    expect(calls[0]!.data['filename']).toBe('report.txt')
+    const nodes = actionNodesOf(getDraftSnapshot('c-save')!)
+    expect(nodes.map((node) => node.data.blockId)).toEqual(['save-local'])
+  })
+
   it('records nothing when the action fails, and says why', async () => {
     const executors: Record<string, BlockExecutor> = {
       'event-click': async () => {
