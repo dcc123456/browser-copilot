@@ -74,3 +74,47 @@ React Flow 的 `Pane.onPointerDownCapture` 判定是
   Space 期间 `panOnDrag` 不含左键、`nodesDraggable` 关闭）。
 - 真实浏览器（tmp harness）：probe 走完整用户故事——Space 起手描边 → 选中 n2/n3/n4 →
   松手 → 拖一个节点整组移动 → 光标/模式退出。命令与输出留在 `tmp/wf-select-probe/`。
+
+## 5. 修订（2026-12-12）：空格承担完整多选，Shift 退役
+
+裁定来源：用户反馈「现在按住空格多选复制 无法粘贴到其他工作流中 我希望是空格多选 不是shift」，
+并要求把该键位作为默认习惯（记忆条目：交互默认多选范式为空格）。
+
+### 实测证据（真实 Chromium + 已构建的 dist/，`tmp/click-select-probe.mjs`）
+
+改动前，逐个点击节点后的选中集合（`*` 表示该次点击之后的 `.react-flow__node.selected`）：
+
+| 按住键 | 点 n1 → 点 n2 → 点 n3 的选中变化  | 结论                       |
+| ------ | --------------------------------- | -------------------------- |
+| 无     | `[n1]` → `[n2]` → `[n3]`          | 普通点选＝替换（预期）     |
+| Shift  | `[n1]` → `[n2]` → `[n3]`          | **Shift 从来不能加选**     |
+| Meta   | `[n1]` → `[n1,n2]` → `[n1,n2,n3]` | React Flow 原生加选键有效  |
+| Space  | `[n1]` → `[n2]` → `[n3]`          | **空格只有框选，没有加选** |
+
+也就是说：§2 只解决了「空格描边」，**没解决「空格逐个加选」**——按住空格连点时，
+每次点击都在替换上一次，用户以为自己在多选，实际只剩一个算子。这与 §1 的结论一致：
+React Flow 的 `useKeyPress(multiSelectionKeyCode)` 同样看不见可信 Space，
+`store.multiSelectionActive` 因此不会为真（`addSelectedNodes` 走替换分支）。
+
+同时确认：`selectionKeyCode="Shift"` 是仓库单方面登记的键位，用户从未要求过它。
+
+### 改动
+
+- `selectionKeyCode={null}`：Shift 不再框选（框选只有 Space 一条路）。
+  仍走 §2 的机制——`_selectionOnDrag = selectionOnDrag && panOnDrag !== true`，
+  与 `selectionKeyPressed` 是**或**关系，所以关掉选择键不影响空格描边。
+- 新增 `useSpaceMultiSelect(spaceHeld)`（`src/workflow-editor/use-space-select.ts`）：
+  把同一个可信 Space 状态镜像进 `store.multiSelectionActive`，让加选/减选语义
+  （`addSelectedNodes` / `handleNodeClick` 的 `node.selected && multiSelectionActive` 分支）
+  原样为空格工作，而不是再造一套选择逻辑（§5.6）。
+  - 只回收**自己置上**的位（`forced` ref），Meta/Control 自己按出来的位不碰；
+  - Space 期间每次变化都重新断言，因为中途按下 Ctrl/Cmd（空格 + Ctrl+C）会在 keyup 时把
+    该位清掉，否则下一次空格加选会悄悄退回替换。
+
+### 验收（更新）
+
+- `tests/space-select.spec.ts`：新增 `useSpaceMultiSelect` 三条——按下置位/松手清零、
+  被 React Flow 清掉后重新断言、非空格置的位不回收。
+- 真实浏览器（`tmp/space-multiselect-probe.mjs`）：Shift 描边不再选中；Space 描边照旧；
+  Space 连点 n1/n2/n3 递增选中；松手后普通点选恢复替换；空格多选 → Ctrl+C → 另一窗口 Ctrl+V
+  仍带连线；顶部工具栏在有选中时给出「复制选中算子」按钮。

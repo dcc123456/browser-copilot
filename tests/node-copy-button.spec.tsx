@@ -12,6 +12,8 @@ import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ReactFlowProvider } from '@xyflow/react'
 import { BlockNode, NoteNode, UnknownBlockNode } from '../src/workflow-editor/flow/BlockNode'
+import TopToolbar from '../src/workflow-editor/toolbar/TopToolbar'
+import { toolbarProps } from './helpers/editor-toolbar'
 import { EditorLocaleContext, makeEditorLocale } from '../src/workflow-editor/locale-context'
 import { EDITOR_STRINGS } from '../src/workflow-editor/i18n'
 import type { BlockCatalogEntry } from '../src/lib/workflow/blocks/types'
@@ -121,6 +123,44 @@ describe('the copy-to-clipboard toolbar button', () => {
     )
     click()
     expect(onCopy).toHaveBeenCalledWith('n1')
+    container.remove()
+  })
+})
+
+/** The top bar has to offer the same copy for a whole selection, or 「多选复制」
+ *  depends on knowing the keyboard shortcut. */
+describe('the toolbar copy button for the current selection', () => {
+  const en = EDITOR_STRINGS.en as unknown as Record<string, string>
+  const selectionTitle = en.nodeCopySelection
+  const translate = (key: string) => en[key] ?? key
+
+  function toolbarHtml(props: Record<string, unknown>): string {
+    return renderToStaticMarkup(createElement(TopToolbar, toolbarProps(props, translate) as never))
+  }
+
+  it('waits for a selection instead of sitting there disabled', () => {
+    expect(toolbarHtml({ selectedCount: 0 })).not.toContain(`title="${selectionTitle}"`)
+    expect(toolbarHtml({ selectedCount: 1 })).toContain(`title="${selectionTitle}"`)
+  })
+
+  it('hands the whole selection to the copy, not one hovered node', () => {
+    const onCopySelection = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    act(() => {
+      root.render(
+        createElement(
+          TopToolbar,
+          toolbarProps({ selectedCount: 3, onCopySelection }, translate) as never,
+        ),
+      )
+    })
+    const button = container.querySelector<HTMLButtonElement>(`button[title="${selectionTitle}"]`)
+    expect(button, 'toolbar copy button').not.toBeNull()
+    act(() => button!.click())
+    expect(onCopySelection).toHaveBeenCalledTimes(1)
+    act(() => root.unmount())
     container.remove()
   })
 })

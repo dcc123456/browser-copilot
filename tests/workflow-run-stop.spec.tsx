@@ -14,9 +14,7 @@ beforeAll(() => {
 })
 
 import TopToolbar from '../src/workflow-editor/toolbar/TopToolbar'
-
-/** Key passthrough, so labels in the DOM are the i18n key names. */
-const t = (key: string) => key
+import { toolbarProps } from './helpers/editor-toolbar'
 
 let container: HTMLElement
 const roots: Root[] = []
@@ -32,37 +30,10 @@ afterEach(() => {
 function renderToolbar(overrides: Record<string, unknown> = {}): void {
   // A fresh host per render — React forbids a second createRoot on one node.
   container = document.body.appendChild(document.createElement('div'))
-  const props = {
-    paletteOpen: false,
-    onTogglePalette: () => {},
-    debugMode: false,
-    onToggleDebug: () => {},
-    testingMode: false,
-    onToggleTesting: () => {},
-    saving: false,
-    dirty: false,
-    running: false,
-    recording: false,
-    onSave: () => {},
-    onRun: () => {},
-    onStop: () => {},
-    stoppingRun: false,
-    onOpenLogs: () => {},
-    onOpenGoal: () => {},
-    onOpenDataTable: () => {},
-    onOpenVersions: () => {},
-    parameterCount: 0,
-    onOpenParameters: () => {},
-    onToggleRecording: () => {},
-    selectedCount: 0,
-    onPackSelection: () => {},
-    t,
-    ...overrides,
-  }
   const root = createRoot(container)
   roots.push(root)
   act(() => {
-    root.render(createElement(TopToolbar, props))
+    root.render(createElement(TopToolbar, toolbarProps(overrides) as never))
   })
 }
 

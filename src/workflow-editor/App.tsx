@@ -121,7 +121,7 @@ import WorkflowSidebarHeader from './sidebar/WorkflowSidebarHeader'
 import BlockEditForm from './sidebar/BlockEditForm'
 import Modal from './ui/Modal'
 import BlockSettingsModal from './blocks/shared/BlockSettingsModal'
-import { isEditableTarget, useSpaceSelect } from './use-space-select'
+import { isEditableTarget, useSpaceMultiSelect, useSpaceSelect } from './use-space-select'
 import {
   nodeDragStep,
   pushCanvasSnapshot,
@@ -621,12 +621,13 @@ export default function EditorApp() {
     setDirty(contentSignature !== savedSignatureRef.current)
   }, [contentSignature])
 
-  // Holding Space box-selects on the canvas. React Flow cannot be asked to watch
-  // the key itself here (a trusted Space never reaches its window-level handler,
-  // see specs/2026-10-16-canvas-box-select-design.md), so the gesture is driven
-  // from our own key state through `selectionOnDrag` below. Space inside a text
-  // field stays a typed space.
+  // Holding Space is the canvas multi-select key: a drag from blank canvas draws a
+  // box, a click on a node adds it to the selection. React Flow cannot be asked to
+  // watch the key itself here (a trusted Space never reaches its window-level handler,
+  // see specs/2026-10-16-canvas-box-select-design.md), so both halves of the gesture
+  // are driven from our own key state. Space inside a text field stays a typed space.
   const spaceDown = useSpaceSelect()
+  useSpaceMultiSelect(spaceDown)
 
   // Native beforeunload prompt: catches the browser's window-close button on
   // MV3 popup windows, which the in-app Ctrl+W interceptor can't reach.
@@ -2278,6 +2279,7 @@ export default function EditorApp() {
           onToggleRecording={() => void toggleRecording()}
           selectedCount={selectedIds.size}
           onPackSelection={packSelection}
+          onCopySelection={() => void copyNode()}
           repair={repairStatus}
           onCancelRepair={cancelRepair}
           t={t}
@@ -2310,16 +2312,17 @@ export default function EditorApp() {
             // (Ctrl+click is the OS context menu, so no click ever reaches the
             // node). Accept both so one prop works in every host.
             multiSelectionKeyCode={['Meta', 'Control']}
-            // Shift + drag rubber-bands a selection box (Automa's own gesture, and
-            // the one key React Flow reliably matches here). Space is the key we
-            // advertise for box-select, but React Flow's selection-key handler does
-            // not see a trusted Space in this app, so the gesture is driven from
-            // our own key state instead: `selectionOnDrag` selects on a left-drag
-            // while Space is held, and `panOnDrag` drops the left button so the
-            // canvas stops panning under it. Node dragging is off for the same
-            // window, because a box that begins over a node must not silently move
-            // that node. Release the key, then drag one node to move the group.
-            selectionKeyCode="Shift"
+            // Space is the multi-select key, never Shift: the user asked for one key
+            // they already hold for the box (「我希望是空格多选 不是shift」), and a probe
+            // against the built editor showed Shift had no click half anyway. Both
+            // halves of the Space gesture come from OUR key state, because React Flow's
+            // selection-key handler does not see a trusted Space in this app (see
+            // specs/2026-10-16-canvas-box-select-design.md): `selectionOnDrag` selects
+            // on a left-drag, and `useSpaceMultiSelect` mirrors the hold into the
+            // additive-pick flag. `panOnDrag` drops the left button so the canvas stops
+            // panning under the box, and node dragging is off for the same window — a
+            // box that begins over a node must not silently move that node.
+            selectionKeyCode={null}
             selectionOnDrag={spaceDown}
             panOnDrag={spaceDown ? [1, 2] : true}
             nodesDraggable={spaceDown ? false : true}

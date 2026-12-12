@@ -3,8 +3,9 @@
  *
  * Left group: palette toggle + Editor/Logs/Goal/Data-table tabs, plus a
  * Parameters tab when a block declares inputs. Right group:
- * debug/testing, group-pack (when a chain is selected), record, a labelled Save
- * (with an unsaved-changes dot) and Run. Canvas history and auto-layout live in
+ * debug/testing, selection copy and group-pack (when something is selected / a
+ * chain is selected), record, a labelled Save (with an unsaved-changes dot) and
+ * Run. Canvas history and auto-layout live in
  * the bottom toolbar. The workflow name/rename live in the left sidebar header.
  *
  * @module workflow-editor/toolbar/TopToolbar
@@ -15,6 +16,7 @@ import {
   CheckCircle2,
   CircleDot,
   CircleStop,
+  ClipboardCopy,
   Group,
   LoaderCircle,
   History,
@@ -58,6 +60,7 @@ export default function TopToolbar({
   onToggleRecording,
   selectedCount,
   onPackSelection,
+  onCopySelection,
   repair,
   onCancelRepair,
   t,
@@ -98,6 +101,9 @@ export default function TopToolbar({
   selectedCount: number
   /** Fold the selected chain into one group node. */
   onPackSelection: () => void
+  /** Put every selected node on the editor-wide block clipboard, so another editor
+   *  window can paste the same cluster. */
+  onCopySelection: () => void
   /** Background AI repair status for the workflow in this editor. */
   repair?: EditorRepairStatus
   onCancelRepair?: () => void
@@ -229,6 +235,20 @@ export default function TopToolbar({
         >
           <Pause size={14} />
         </button>
+        {/* Copying needs no chain: one selected node is already worth sharing with
+            the other editor windows, and a visible button beats assuming the user
+            knows Ctrl/Cmd+C is wired to the selection. */}
+        {selectedCount >= 1 && (
+          <button
+            type="button"
+            className="wf-icon-btn"
+            title={t('nodeCopySelection')}
+            aria-label={t('nodeCopySelection')}
+            onClick={onCopySelection}
+          >
+            <ClipboardCopy size={14} />
+          </button>
+        )}
         {/* Packing only ever makes sense for a chain, so the button waits for a
             real selection instead of turning a single click into a surprise. */}
         {selectedCount >= 2 && (

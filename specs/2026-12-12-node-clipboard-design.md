@@ -74,6 +74,10 @@ const NODE_CLIPBOARD_KEY = 'workflow-editor:node-clipboard'
   （`NoteNode` 的自带工具栏补同一颗）。
 - 键盘：Ctrl/Cmd+C 复制当前选中（若页面存在原生文本选区或焦点在输入框，则**不拦截**，
   把按键交还给浏览器复制文本）；Ctrl/Cmd+V 粘贴。
+- 顶部工具栏在**有选中**时补一颗「复制选中算子」按钮（`selectedCount >= 1`），和
+  「打组」按钮同处：多选复制不能只靠用户知道快捷键。多选键位本身是空格，见
+  `specs/2026-10-16-canvas-box-select-design.md` §5 的修订（空格描边 + 空格逐个加选，
+  Shift 退役）。
 - 复制按钮对未知算子（`UnknownBlockNode`）也可见：它的卡片本来就支持删除/复制，
   粘出来仍是 `UnknownBlockNode`，不会把 id 改写成 `unknown`。
 
