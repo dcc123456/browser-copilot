@@ -382,8 +382,14 @@ export interface NodeConditionEvidence {
   satisfied: boolean
 }
 
-/** Guards against infinite/long loops in mis-wired graphs. */
-const MAX_STEPS = 2000
+/**
+ * Guards ONE segment walk (a single `runSegment` pass) against mis-wired cycles.
+ * Counting per walk instead of per run is what keeps a legitimate large loop
+ * (N items x K body nodes) from draining the budget: every body pass restarts
+ * the count, while any real cycle — top-level edges, body-internal edges, or an
+ * after-loop edge back into the loop node — keeps one walk alive until it trips.
+ */
+const MAX_SEGMENT_STEPS = 2000
 
 /** Guards a `while-loop` whose body never progresses toward a false condition. */
 const MAX_WHILE_ITERATIONS = 1000
@@ -625,7 +631,8 @@ const LOOP_EXIT = '\u0000loop-exit'
 /**
  * Internal interpreter shared by the top-level entry point and recursive
  * `execute-workflow` runs. The loop body and sub-workflow both reuse the same
- * node-walking logic so steps are counted against one shared MAX_STEPS.
+ * node-walking logic; the dead-loop guard counts dispatches per segment walk
+ * (see `MAX_SEGMENT_STEPS`).
  */
 async function runCore(
   workflow: Workflow,
@@ -770,7 +777,6 @@ async function runCore(
   let outcome: WorkflowRunResult['outcome'] = 'ok'
   let summary: string | undefined
   let error: string | undefined
-  let steps = 0
   let currentNodeId = ''
   // The tab this run drives. Undefined until the first driver call resolves it;
   // navigation blocks pin it so steps follow the opened/navigated page rather
@@ -917,13 +923,6 @@ async function runCore(
     // Emit a per-block marker so run logs show every block entered, even ones
     // that produce no status/result line of their own (click, delay, trigger).
     emit('tool', nodeId, '')
-
-    if (++steps > MAX_STEPS) {
-      emit('error', nodeId, '步骤超限，疑似死循环')
-      outcome = 'failed'
-      error = '步骤超限，疑似死循环'
-      return null
-    }
 
     const outEdges = outBySource.get(nodeId) ?? []
     const outputs: Record<string, string> = {}
@@ -1451,7 +1450,17 @@ async function runCore(
     singleStep = false,
   ): Promise<string | null> {
     let currentId: string | null = startId
+    // Per-walk budget: a loop's body pass is a fresh segment, so iterations
+    // never accumulate toward the guard; only a cycle that keeps THIS walk
+    // alive runs it out.
+    let dispatches = 0
     while (currentId) {
+      if (++dispatches > MAX_SEGMENT_STEPS) {
+        emit('error', currentId, '步骤超限，疑似死循环')
+        outcome = 'failed'
+        error = '步骤超限，疑似死循环'
+        return null
+      }
       const next = await runNode(currentId)
       if (singleStep) return null
       if (next === null) return null

@@ -25,11 +25,11 @@ function makeWorkflow(nodes: WorkflowNode[], edges: WorkflowEdge[]): Workflow {
   }
 }
 
-const node = (id: string, label: string): WorkflowNode => ({
+const node = (id: string, label: string, data?: Record<string, unknown>): WorkflowNode => ({
   id,
   label,
   position: { x: 0, y: 0 },
-  data: {},
+  data: data ?? {},
 })
 
 const edge = (source: string, target: string, handle?: string): WorkflowEdge => ({
@@ -312,7 +312,7 @@ describe('workflow engine', () => {
     expect(await run(false)).toEqual(['gate', 'join', 'session'])
   })
 
-  it('guards against dead loops once MAX_STEPS is exceeded', async () => {
+  it('guards against dead loops once MAX_SEGMENT_STEPS is exceeded', async () => {
     const order: string[] = []
     const wf = makeWorkflow(
       [node('a', 'walk'), node('b', 'walk')],
@@ -325,6 +325,49 @@ describe('workflow engine', () => {
     })
     expect(result.outcome).toBe('failed')
     expect(result.completedNodeIds.length).toBeGreaterThan(1000)
+    expect(steps.some((s) => s.includes('死循环'))).toBe(true)
+  })
+
+  it('does not trip the dead-loop guard on a large legitimate loop', async () => {
+    // 1200 items x (loop node + 2 body nodes) far exceeds the old per-run
+    // MAX_STEPS budget; the per-walk guard must let it finish.
+    const items = Array.from({ length: 1200 }, (_, i) => i)
+    let bodyCalls = 0
+    const wf = makeWorkflow(
+      [
+        node('loop', 'loop-data', { data: JSON.stringify(items) }),
+        node('b1', 'b1'),
+        node('b2', 'b2'),
+        node('exit', 'exit'),
+      ],
+      [edge('loop', 'b1'), edge('b1', 'b2'), edge('b2', 'exit')],
+    )
+    const result = await runWorkflow(wf, {
+      executors: {
+        b1: async () => {
+          bodyCalls += 1
+          return null
+        },
+        b2: trace('b2', []),
+        exit: trace('exit', []),
+      },
+    })
+    expect(result.outcome).toBe('ok')
+    expect(bodyCalls).toBe(1200)
+  })
+
+  it('still catches a cycle that re-enters a loop block', async () => {
+    const order: string[] = []
+    const wf = makeWorkflow(
+      [node('loop', 'repeat-task', { count: 1 }), node('b', 'walk'), node('after', 'walk')],
+      [edge('loop', 'b', 'output-1'), edge('loop', 'after', 'output-2'), edge('after', 'loop')],
+    )
+    const steps: string[] = []
+    const result = await runWorkflow(wf, {
+      onStep: (_k, _id, text) => steps.push(text),
+      executors: { walk: trace('x', order) },
+    })
+    expect(result.outcome).toBe('failed')
     expect(steps.some((s) => s.includes('死循环'))).toBe(true)
   })
 })
