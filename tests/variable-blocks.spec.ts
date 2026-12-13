@@ -147,6 +147,21 @@ describe('regex-variable', () => {
     expect(ctx.variables['s']).toBe('["1","2","3"]')
   })
 
+  it('logs the extracted value whole, past the old 80-char preview', async () => {
+    // The result line used to be `result.slice(0, 80)`, so a long match list
+    // reached the run log as a fragment while the variable held everything.
+    const source = Array.from({ length: 30 }, (_, index) => `item-${index}`).join(' ')
+    const { ctx, emit } = makeCtx({ s: source })
+    await EXECUTORS['regex-variable']!(
+      { variableName: 's', method: 'match', expression: 'item-\\d+', flag: ['g'] },
+      ctx,
+    )
+    const logged = emit.mock.calls.find(([kind]) => kind === 'result')?.[1]
+    expect(logged).toBe(String(ctx.variables['s']))
+    expect((logged ?? '').length).toBeGreaterThan(80)
+    expect(logged).toContain('item-29')
+  })
+
   it('returns a single hit without the g flag', async () => {
     const { ctx } = makeCtx({ s: 'a1b2c3' })
     await EXECUTORS['regex-variable']!(

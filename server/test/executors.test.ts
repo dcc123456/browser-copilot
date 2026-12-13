@@ -522,6 +522,22 @@ describe('server executors', () => {
     expect(String(ctx.variables['out'])).toContain('42')
   })
 
+  it('logs a long extracted value whole, past the old 80-char preview', async () => {
+    // The result line used to be `result.slice(0, 80)`, so a match list read back
+    // as a truncated line even though the variable held everything.
+    const registry = createExecutors(makeDeps(makeDriverStub()))
+    const text = Array.from({ length: 40 }, (_, index) => `item-${index}`).join(' ')
+    const ctx = makeCtx({ text })
+    await registry['regex-variable']!(
+      { variableName: 'text', pattern: 'item-\\d+', flags: 'g', output: 'out' },
+      ctx,
+    )
+    const logged = ctx.events.find((event) => event.kind === 'result')!.text
+    expect(logged).toBe(String(ctx.variables['out']))
+    expect(logged.length).toBeGreaterThan(80)
+    expect(logged).toContain('item-39')
+  })
+
   it('loop-breakpoint throws the LoopBreakpointError the engine catches', async () => {
     const registry = createExecutors(makeDeps(makeDriverStub()))
     await expect(registry['loop-breakpoint']!({ loopId: 'l1' }, makeCtx())).rejects.toMatchObject({

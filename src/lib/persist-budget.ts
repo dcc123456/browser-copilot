@@ -15,6 +15,24 @@
 /** Longest string kept verbatim; longer values keep a prefix and a marker. */
 export const MAX_PERSISTED_STRING = 8 * 1024
 
+/**
+ * Longest run-log string (a step line, a run's summary, an error stack) kept
+ * verbatim. A workflow log is the record the user reads after the fact, so it is
+ * held to a bound far above anything a real run produces rather than to the
+ * variable-bag budget: a page body or a generated JSON that belongs in the log
+ * stays in it whole.
+ *
+ * It is still a bound and not `Infinity`, because every collection here lives
+ * under ONE key and is rewritten whole — a value past the fallback's entry
+ * budget is refused outright, which costs the reader EVERY run in the log and
+ * not just the oversized one. One log line above this is pathological (a
+ * megabyte of text pasted into one step), so it earns a marker instead.
+ */
+export const MAX_RUN_LOG_STRING = 1024 * 1024
+
+/** Marker wording for a log line cut at {@link MAX_RUN_LOG_STRING}. */
+const RUN_LOG_CAP_REASON = 'run log capped'
+
 /** Characters of an oversize value retained so the reader can identify it. */
 const PREFIX_CHARS = 512
 
@@ -77,6 +95,16 @@ export function capPersistedStrings(
       ? text
       : `${text.slice(0, Math.min(PREFIX_CHARS, limit))}… (${text.length} chars, ${reason})`,
   )
+}
+
+/**
+ * Bound one run-log string — a step line, a run's summary, an error stack.
+ *
+ * Walks the same {@link capPersistedStrings} path as every other stored value so
+ * there is only ever one truncation implementation; only the budget differs.
+ */
+export function capRunLogText(text: string): string {
+  return capPersistedStrings(text, MAX_RUN_LOG_STRING, RUN_LOG_CAP_REASON) as string
 }
 
 /**

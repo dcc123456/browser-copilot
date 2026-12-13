@@ -19,6 +19,7 @@
 
 import {
   capPersistedStrings,
+  capRunLogText,
   jsonBytes,
   MAX_PERSISTED_STRING,
   shedBulkDataUrls,
@@ -303,9 +304,10 @@ export function addStep(
   appendStep(task, {
     at: Date.now(),
     kind,
-    // A page read or an error can be hundreds of kilobytes of text; the log
-    // line keeps its head and a size marker instead of the whole payload.
-    text: capPersistedStrings(text, MAX_PERSISTED_STRING, 'truncated') as string,
+    // A page read or an error can be hundreds of kilobytes of text, and that text
+    // IS the log the user reads afterwards — so it is stored whole up to the
+    // run-log budget, not cut to the size of a variable bag.
+    text: capRunLogText(text),
     ...(extra?.nodeId ? { nodeId: extra.nodeId } : {}),
     ...(extra?.label ? { label: extra.label } : {}),
     ...(extra?.vars ? { vars: boundedVariables(extra.vars) } : {}),
@@ -429,18 +431,8 @@ export function finishRun(runId: string, options?: FinishOptions): void {
     ...(typeof task.windowId === 'number' ? { windowId: task.windowId } : {}),
     ...(task.runWindowKind ? { runWindowKind: task.runWindowKind } : {}),
     outcome: options?.outcome ?? (task.controller.signal.aborted ? 'cancelled' : 'ok'),
-    ...(options?.summary
-      ? {
-          summary: capPersistedStrings(
-            options.summary,
-            MAX_PERSISTED_STRING,
-            'truncated',
-          ) as string,
-        }
-      : {}),
-    ...(options?.error
-      ? { error: capPersistedStrings(options.error, MAX_PERSISTED_STRING, 'truncated') as string }
-      : {}),
+    ...(options?.summary ? { summary: capRunLogText(options.summary) } : {}),
+    ...(options?.error ? { error: capRunLogText(options.error) } : {}),
     steps: task.steps,
     ...(options?.failureCategory ? { failureCategory: options.failureCategory } : {}),
     ...(options?.resumed ? { resumed: true } : {}),

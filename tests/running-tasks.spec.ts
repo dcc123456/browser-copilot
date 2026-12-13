@@ -116,12 +116,12 @@ describe('run board memory bounds', () => {
     expect(String(vars.rows)).toContain('value omitted from the run log')
   })
 
-  it('caps a long step line and keeps only the newest steps', () => {
+  it('keeps a long step line whole and sheds only the oldest past the step cap', () => {
+    // The step line IS the log: a page read past the old 8 KB budget stays verbatim.
+    // The per-run LINE count cap is a separate bound and still sheds the oldest.
     const run = startRun({ label: 'x', source: 'manual' })
     addStep(run.runId, 'result', 'x'.repeat(9000))
-    const long = getRun(run.runId)!.steps[0]!
-    expect(long.text).toContain('9000 chars, truncated')
-    expect(long.text.length).toBeLessThan(1000)
+    expect(getRun(run.runId)!.steps[0]!.text).toBe('x'.repeat(9000))
 
     for (let index = 0; index < 600; index += 1) addStep(run.runId, 'status', `line ${index}`)
     const steps = getRun(run.runId)!.steps
@@ -144,16 +144,18 @@ describe('run board memory bounds', () => {
     ])
   })
 
-  it('caps the summary and error text on a finished run', () => {
+  it('keeps the summary and error text of a finished run verbatim', () => {
+    // A cut error stack is the one thing a post-mortem cannot be rebuilt from, so
+    // the run-log budget (not the variable-bag budget) governs these fields.
     const run = startRun({ label: 'x', source: 'manual' })
+    const error = `${'e'.repeat(20_000)}\n	at run()`
     finishRun(run.runId, {
       outcome: 'failed',
       summary: 's'.repeat(50),
-      error: 'e'.repeat(20_000),
+      error,
     })
     const done = listFinished()[0]!
     expect(done.summary).toBe('s'.repeat(50))
-    expect(done.error!.length).toBeLessThan(1000)
-    expect(done.error).toContain('20000 chars, truncated')
+    expect(done.error).toBe(error)
   })
 })

@@ -131,12 +131,6 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Short human preview of a value for log lines. */
-function logPreview(value: string, max = 120): string {
-  const oneLine = value.replace(/\s+/g, ' ').trim()
-  return oneLine.length > max ? `${oneLine.slice(0, max)}…` : oneLine
-}
-
 function safeStringify(value: unknown): string {
   try {
     return JSON.stringify(value) ?? ''
@@ -776,8 +770,8 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
     const text = ocr.text.trim()
     const variable = String(data['variableName'] ?? '').trim() || 'lastOcrText'
     ctx.variables[variable] = text
-    ctx.emit('info', `[识别输出] ${variable} = ${logPreview(text, 200) || '(空)'}`)
-    ctx.emit('result', `${text.slice(0, 80)} (置信度 ${Math.round(ocr.confidence)})`)
+    ctx.emit('info', `[识别输出] ${variable} = ${text || '(空)'}`)
+    ctx.emit('result', `${text} (置信度 ${Math.round(ocr.confidence)})`)
     return null
   }
 
@@ -1068,7 +1062,7 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
       const path = writeArtifact(artifactsDir, fileName, body)
       ctx.emit('info', `已写出文件: ${path}`)
     }
-    ctx.emit('result', text.slice(0, 80))
+    ctx.emit('result', text)
     return null
   }
 
@@ -1164,7 +1158,7 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
       )
     }
     const preview = typeof value === 'string' ? value : JSON.stringify(value ?? '')
-    ctx.emit('result', `${request.method} ${response.status} ${preview.slice(0, 80)}`)
+    ctx.emit('result', `${request.method} ${response.status} ${preview}`)
     return null
   }
 
@@ -1347,7 +1341,7 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
             ? await pageSelectionText(ctx)
             : await driver.clipboardGet()
         ctx.variables[String(data['variableName'] ?? 'lastClipboard')] = text
-        ctx.emit('result', text.slice(0, 80))
+        ctx.emit('result', text)
       } else {
         // `dataToCopy` is the catalog's name for the text; `text` the schema's.
         const text = interpolate(
@@ -1887,7 +1881,7 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
         result = JSON.stringify(all.map((m) => String(m)))
       }
       ctx.variables[String(data['output'] ?? name)] = result
-      ctx.emit('result', result.slice(0, 80))
+      ctx.emit('result', result)
     } catch (error) {
       ctx.emit('error', `regex: ${message(error)}`)
     }
@@ -2198,7 +2192,7 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
       if (selector) op.value = selector
       const result = await driver.execOp(op, ctx.tabId)
       ctx.variables[variable] = result.data ?? {}
-      ctx.emit('result', JSON.stringify(result.data ?? {}).slice(0, 80))
+      ctx.emit('result', JSON.stringify(result.data ?? {}))
     } catch (error) {
       ctx.emit('error', message(error))
     }
@@ -2238,7 +2232,7 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
     if (typeof value === 'boolean') return value ? '已勾选' : '未勾选'
     if (Array.isArray(value)) return value.length ? value.map(String).join(', ') : '(空)'
     const text = String(value ?? '')
-    return text === '' ? '(空)' : logPreview(text, 120)
+    return text === '' ? '(空)' : text
   }
 
   /**
@@ -2289,14 +2283,11 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
     const raw = String(value ?? '')
     const filled = interpolate(raw, ctx.variables, ctx.refData)
     if (raw.includes('{{') && filled.trim() === '') {
-      ctx.emit('info', `[表单输入] 原值: ${logPreview(raw, 120) || '(空)'}`)
+      ctx.emit('info', `[表单输入] 原值: ${raw || '(空)'}`)
       ctx.emit('error', '表单值引用的变量/AI 结果为空，已跳过本次填写')
       return null
     }
-    ctx.emit(
-      'info',
-      `[表单输入] ${describeBlockTarget(data)} ← ${logPreview(filled, 120) || '(空)'}`,
-    )
+    ctx.emit('info', `[表单输入] ${describeBlockTarget(data)} ← ${filled || '(空)'}`)
     if (type === 'select') {
       const op = withWait({ action: 'select_option', target, value: filled }, data)
       // "Select an option by" also offers first / last / custom position, which

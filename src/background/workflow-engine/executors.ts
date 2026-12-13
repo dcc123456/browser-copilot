@@ -1148,12 +1148,6 @@ async function captureElementImage(selector: string, ctx: WorkflowExecCtx): Prom
  * engine's onError machinery (retry / fallback / continue) can react — an OCR
  * step that read nothing must not look like success to a downstream fill.
  */
-/** Short human preview of a value for log lines (single-line, truncated). */
-function logPreview(value: string, max = 120): string {
-  const oneLine = value.replace(/\s+/g, ' ').trim()
-  return oneLine.length > max ? `${oneLine.slice(0, max)}…` : oneLine
-}
-
 /**
  * Best-effort pixel dimensions of an image data URL, for run-log diagnostics.
  * Empty string when the worker cannot decode images (tests, old runtimes).
@@ -1313,8 +1307,8 @@ const ocrBlock: BlockExecutor = async (data, ctx) => {
   // (`variableName`, default `lastOcrText`), the type is always a string.
   const variable = String(data['variableName'] ?? '').trim() || 'lastOcrText'
   ctx.variables[variable] = text
-  ctx.emit('info', `[识别输出] ${variable} = ${logPreview(text, 200) || '(空)'}`)
-  ctx.emit('result', `${text.slice(0, 80)} (置信度 ${Math.round(ocr.confidence)})`)
+  ctx.emit('info', `[识别输出] ${variable} = ${text || '(空)'}`)
+  ctx.emit('result', `${text} (置信度 ${Math.round(ocr.confidence)})`)
   return null
 }
 
@@ -1987,7 +1981,7 @@ const webhook: BlockExecutor = async (data, ctx) => {
     )
   }
   const preview = typeof value === 'string' ? value : JSON.stringify(value ?? '')
-  ctx.emit('result', `${request.method} ${response.status} ${preview.slice(0, 80)}`)
+  ctx.emit('result', `${request.method} ${response.status} ${preview}`)
   return null
 }
 
@@ -2383,7 +2377,7 @@ const clipboardBlock: BlockExecutor = async (data, ctx) => {
       const text =
         data['copySelectedText'] === true ? await pageSelectionText(ctx) : await clipboardGet()
       ctx.variables[String(data['variableName'] ?? 'lastClipboard')] = text
-      ctx.emit('result', text.slice(0, 80))
+      ctx.emit('result', text)
     } else {
       const text = interpolate(
         String(data['text'] ?? data['dataToCopy'] ?? ''),
@@ -3036,7 +3030,7 @@ const regexVariable: BlockExecutor = async (data, ctx) => {
       result = JSON.stringify(found.map((m) => String(m)))
     }
     ctx.variables[String(data['output'] ?? name)] = result
-    ctx.emit('result', result.slice(0, 80))
+    ctx.emit('result', result)
   } catch (error) {
     // A bad pattern leaves the variable unwritten, so downstream steps read a
     // stale value — that is a failed step, not a log line.
@@ -3490,7 +3484,7 @@ const getForm: BlockExecutor = async (data, ctx) => {
     if (selector) op.value = selector
     const result = await execOnActiveTab(op, ctx.signal, ctx.tabId, ctx.scope)
     ctx.variables[variable] = result.data ?? {}
-    ctx.emit('result', JSON.stringify(result.data ?? {}).slice(0, 80))
+    ctx.emit('result', JSON.stringify(result.data ?? {}))
   } catch (error) {
     throw error
   }
@@ -3615,15 +3609,13 @@ const formsBlock: BlockExecutor = async (data, ctx) => {
     // the original text is gone, so there is no value left to echo.
     ctx.emit(
       'info',
-      flaggedEmpty
-        ? '[表单输入] 原值: value 引用的变量/AI 结果为空'
-        : `[表单输入] 原值: ${logPreview(raw, 120)}`,
+      flaggedEmpty ? '[表单输入] 原值: value 引用的变量/AI 结果为空' : `[表单输入] 原值: ${raw}`,
     )
     throw new Error('表单值引用的变量/AI 结果为空，无法填写')
   }
   // Input echo: what will be typed, and where — the two things a "did it fill
   // the right thing?" investigation needs.
-  ctx.emit('info', `[表单输入] ${describeBlockTarget(data)} ← ${logPreview(filled, 120) || '(空)'}`)
+  ctx.emit('info', `[表单输入] ${describeBlockTarget(data)} ← ${filled || '(空)'}`)
   if (type === 'select') {
     const op = withWait({ action: 'select_option', target, value: filled }, data)
     // "Select an option by" also offers first / last / custom position, which
@@ -3683,7 +3675,7 @@ function previewValue(value: unknown): string {
   if (typeof value === 'boolean') return value ? '已勾选' : '未勾选'
   if (Array.isArray(value)) return value.length ? value.map(String).join(', ') : '(空)'
   const text = String(value ?? '')
-  return text === '' ? '(空)' : logPreview(text, 120)
+  return text === '' ? '(空)' : text
 }
 
 /** Automa `element-scroll` block: scroll an element or the window by X/Y. */

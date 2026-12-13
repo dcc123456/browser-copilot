@@ -359,9 +359,7 @@ export async function evaluateCondition(
           (condition.match ?? 'exact') === 'exact'
             ? text.trim() === fill(condition.expected)
             : text.includes(fill(condition.expected))
-        return ok
-          ? { satisfied: true, description }
-          : unsatisfied(`文本为 "${text.trim().slice(0, 80)}"`)
+        return ok ? { satisfied: true, description } : unsatisfied(`文本为 "${text.trim()}"`)
       }
       case 'elementValue': {
         const value = await deps.probe.value(condition.target)
@@ -371,7 +369,7 @@ export async function evaluateCondition(
           return held ? { satisfied: true, description } : unsatisfied('控件为空')
         return held === fill(condition.expected ?? '')
           ? { satisfied: true, description }
-          : unsatisfied(`控件值为 "${held.slice(0, 80)}"`)
+          : unsatisfied(`控件值为 "${held}"`)
       }
       case 'attributeEquals': {
         const value = await deps.probe.attribute(condition.target, condition.name)

@@ -167,9 +167,28 @@ describe('run log size bound', () => {
     expect(run?.resumed).toBeUndefined()
   })
 
+  it('round-trips a step line far past the old 8 KB cut', async () => {
+    // A page read or an error stack belongs in the log whole: the durable record
+    // is what a post-mortem is written from, so the per-string budget for run-log
+    // text sits far above anything a real step emits.
+    const body = '读到的正文：'.repeat(4000) // ~20 KB, well past MAX_PERSISTED_STRING
+    await recordFinishedRun({
+      runId: 'run-long-line',
+      source: 'manual',
+      outcome: 'failed',
+      error: body,
+      steps: [{ at: 1, kind: 'result', text: body }],
+    })
+
+    const [run] = await listRuns()
+    expect(run?.steps?.[0]?.text).toBe(body)
+    expect(run?.error).toBe(body)
+  })
+
   it('shrinks an oversize step line instead of trusting what is already stored', async () => {
     // A log written by an older build can already hold the payload, and this is
-    // the one path every reader passes through.
+    // the one path every reader passes through. Past the run-log budget the value
+    // keeps a marker rather than costing the whole key its durability.
     data.set(KEY_RUNS, [
       {
         id: 'legacy-big',
@@ -186,7 +205,7 @@ describe('run log size bound', () => {
     await recordFinishedRun({ runId: 'run-after', source: 'manual', outcome: 'ok' })
     const stored = data.get(KEY_RUNS) as { id: string; steps?: { text: string }[] }[]
     const legacy = stored.find((r) => r.id === 'legacy-big')!
-    expect(legacy.steps?.[0]?.text).toContain('not persisted')
+    expect(legacy.steps?.[0]?.text).toContain('run log capped')
     expect(legacy.steps?.[0]?.text.length).toBeLessThan(1024)
   })
 

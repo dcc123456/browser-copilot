@@ -377,6 +377,20 @@ describe('evaluateCondition', () => {
     ).toContain('文本为')
   })
 
+  it('quotes the whole text of an unsatisfied elementText row', async () => {
+    // This detail is the line the run log shows for a failed condition; cutting it
+    // to 80 characters hid the part of the page the user was debugging.
+    const long = `开头${'中'.repeat(200)}结尾`
+    const probe = fakeProbe({ text: long })
+    const result = await evaluateCondition(
+      { kind: 'elementText', target: { role: 'h1' }, expected: '不匹配', match: 'contains' },
+      { variables: {}, probe },
+    )
+    expect(result.satisfied).toBe(false)
+    expect(result.detail).toContain('结尾')
+    expect((result.detail ?? '').length).toBeGreaterThan(long.length)
+  })
+
   it('variable conditions read the run bag with JSON-level equality', async () => {
     const probe = fakeProbe({})
     expect(

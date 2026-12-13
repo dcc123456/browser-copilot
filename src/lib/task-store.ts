@@ -11,7 +11,7 @@
 import { getSettings, newId } from './storage'
 import { fileStorageArea } from './fs-store'
 import { withKeyLock } from './key-lock'
-import { capPersistedStrings, jsonBytes } from './persist-budget'
+import { capPersistedStrings, capRunLogText, jsonBytes } from './persist-budget'
 import { OUTPUT_NAME, RESERVED_VARIABLE_NAMES, clampHandoffBag } from './task-chain'
 import {
   DEFAULT_TASK_MAX_TOOL_ROUNDS,
@@ -305,10 +305,13 @@ function asRun(value: unknown): TaskRunLog | null {
             .map((s) => ({
               at: typeof s.at === 'number' ? s.at : 0,
               kind: s.kind,
-              // Caps are applied on read as well as on write: a log written by an
-              // older build can already hold a data URL, and this is the one
-              // place every reader passes through.
-              text: capPersistedStrings(s.text) as string,
+              // The read bounds step text with the SAME run-log budget the write
+              // uses, so a value never gets cut twice, and this is the one place
+              // every reader passes through. Older builds cut here at 8 KB and
+              // shed data URLs; a log written by one still holds that bulk, which
+              // now reads back whole — `MAX_STORED_RUN_BYTES` sheds the oldest run
+              // if that pushes the key over its budget.
+              text: capRunLogText(s.text),
               ...(typeof s.nodeId === 'string' ? { nodeId: s.nodeId } : {}),
               ...(typeof s.label === 'string' ? { label: s.label } : {}),
             })),
