@@ -10,7 +10,11 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { act, createElement, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ReactFlowProvider, useStoreApi } from '@xyflow/react'
-import { useSpaceMultiSelect, useSpaceSelect } from '../src/workflow-editor/use-space-select'
+import {
+  useSpaceMultiSelect,
+  useSpaceNodePick,
+  useSpaceSelect,
+} from '../src/workflow-editor/use-space-select'
 
 beforeAll(() => {
   ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -199,5 +203,156 @@ describe('useSpaceMultiSelect (Space is the additive-pick key)', () => {
     })
     view.rerender(false)
     expect(view.flag()).toBe(true)
+  })
+})
+
+/**
+ * The click half of the Space gesture, once the node layer is transparent to the
+ * pointer (a box must be able to start on top of a node, so React Flow's own node
+ * click no longer runs). `useSpaceNodePick` settles a still press against the store:
+ * it grows the selection with `addSelectedNodes`, drops it again for a node already
+ * picked, and takes the pane-click selection wipe away first.
+ */
+function mountPick(): {
+  held: (next: boolean) => void
+  store: () => FlowStore
+  unmount: () => void
+} {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  roots.push(root)
+  let api: FlowStore | undefined
+  function Probe({ value }: { value: boolean }) {
+    api = useStoreApi()
+    useSpaceNodePick(value)
+    return null
+  }
+  const render = (value: boolean) =>
+    act(() => {
+      root.render(createElement(ReactFlowProvider, null, createElement(Probe, { value })))
+    })
+  render(false)
+  return {
+    held: render,
+    store: () => api!,
+    unmount: () => {
+      const index = roots.indexOf(root)
+      if (index >= 0) roots.splice(index, 1)
+      act(() => root.unmount())
+    },
+  }
+}
+
+/** A canvas at the origin and one 200×80 node at (10,10), plus the calls it records. */
+function wirePick(store: FlowStore) {
+  const domNode = document.createElement('div')
+  domNode.getBoundingClientRect = () =>
+    ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0 }) as DOMRect
+  const added: string[][] = []
+  const dropped: string[] = []
+  const lookup = new Map([
+    ['n1', { id: 'n1', position: { x: 10, y: 10 }, measured: { width: 200, height: 80 } }],
+    // A node the user cannot pick must never be added by the hit test either.
+    [
+      'locked',
+      {
+        id: 'locked',
+        position: { x: 300, y: 10 },
+        measured: { width: 60, height: 60 },
+        selectable: false,
+      },
+    ],
+  ])
+  act(() =>
+    store.setState({
+      domNode,
+      transform: [0, 0, 1],
+      nodeLookup: lookup as never,
+      addSelectedNodes: (ids: string[]) => void added.push(ids),
+      unselectNodesAndEdges: ({ nodes }: { nodes?: { id: string }[] } = {}) =>
+        void dropped.push(...(nodes ?? []).map((n) => n.id)),
+    }),
+  )
+  const press = (x: number, y: number, to?: { x: number; y: number }) =>
+    act(() => {
+      domNode.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0 }),
+      )
+      domNode.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          clientX: to?.x ?? x,
+          clientY: to?.y ?? y,
+          button: 0,
+        }),
+      )
+    })
+  return { domNode, added, dropped, press, lookup }
+}
+
+describe('useSpaceNodePick (the Space click after the layer goes transparent)', () => {
+  it('adds the node under a still press', () => {
+    const view = mountPick()
+    const { added, dropped, press } = wirePick(view.store())
+    view.held(true)
+    press(50, 50)
+    expect(added).toEqual([['n1']])
+    expect(dropped).toEqual([])
+  })
+
+  it('drops a node that was already picked', () => {
+    const view = mountPick()
+    const { dropped, press, lookup } = wirePick(view.store())
+    act(() => lookup.set('n1', { ...lookup.get('n1'), selected: true } as never))
+    view.held(true)
+    press(50, 50)
+    expect(dropped).toEqual(['n1'])
+  })
+
+  it('does not touch the selection once the press turned into a box', () => {
+    const view = mountPick()
+    const { added, dropped, press } = wirePick(view.store())
+    view.held(true)
+    // Beyond SPACE_CLICK_TOLERANCE: React Flow owns this gesture as a rubber band.
+    press(50, 50, { x: 320, y: 260 })
+    expect(added).toEqual([])
+    expect(dropped).toEqual([])
+  })
+
+  it('skips a press that landed on empty canvas or a non-selectable node', () => {
+    const view = mountPick()
+    const { added, dropped, press } = wirePick(view.store())
+    view.held(true)
+    press(700, 500)
+    press(320, 30)
+    expect(added).toEqual([])
+    expect(dropped).toEqual([])
+  })
+
+  it('clears the pending rectangle so React Flow keeps the selection', () => {
+    const view = mountPick()
+    const { domNode } = wirePick(view.store())
+    view.held(true)
+    // pointerdown leaves a zero-size rect; Pane reads it on pointerup and would
+    // reset every selection, treating the press as a blank-canvas click.
+    act(() => {
+      domNode.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: 50, clientY: 50, button: 0 }),
+      )
+      view.store().setState({ userSelectionRect: { x: 50, y: 50, width: 0, height: 0 } as never })
+      domNode.dispatchEvent(
+        new MouseEvent('pointerup', { bubbles: true, clientX: 50, clientY: 50, button: 0 }),
+      )
+    })
+    expect(view.store().getState().userSelectionRect).toBeNull()
+  })
+
+  it('is inert while Space is not held', () => {
+    const view = mountPick()
+    const { added, press } = wirePick(view.store())
+    press(50, 50)
+    expect(added).toEqual([])
+    // React Flow's own node click handles an unmodified press.
   })
 })

@@ -121,7 +121,13 @@ import WorkflowSidebarHeader from './sidebar/WorkflowSidebarHeader'
 import BlockEditForm from './sidebar/BlockEditForm'
 import Modal from './ui/Modal'
 import BlockSettingsModal from './blocks/shared/BlockSettingsModal'
-import { isEditableTarget, useSpaceMultiSelect, useSpaceSelect } from './use-space-select'
+import {
+  isEditableTarget,
+  SPACE_CLICK_TOLERANCE,
+  useSpaceMultiSelect,
+  useSpaceNodePick,
+  useSpaceSelect,
+} from './use-space-select'
 import {
   nodeDragStep,
   pushCanvasSnapshot,
@@ -170,6 +176,31 @@ const DEFAULT_SETTINGS: WorkflowSettings = {
 }
 
 type FlowNode = Node<BlockNodeData>
+
+/**
+ * Whether Ctrl/Cmd+C belongs to the browser instead of the block clipboard.
+ *
+ * The keystroke is the user's only way to say "copy these blocks", so it is taken
+ * back from every case where the browser would copy nothing useful anyway: a caret
+ * parked in a parameter field with nothing highlighted, and the leftover text
+ * selection a rubber band drags across node labels. A field or a page region OUTSIDE
+ * the canvas that genuinely has highlighted text keeps the keystroke — stealing that
+ * would break ordinary copying.
+ */
+function browserOwnsCopyKey(target: EventTarget | null): boolean {
+  const selection = window.getSelection()
+  if (isEditableTarget(target)) {
+    const field = target as HTMLInputElement
+    if (typeof field.selectionStart === 'number' && typeof field.selectionEnd === 'number') {
+      return field.selectionStart !== field.selectionEnd
+    }
+    // No selection range to read (a contenteditable): highlighted text is theirs.
+    return !!selection?.toString()
+  }
+  if (!selection?.toString()) return false
+  const canvas = document.querySelector('.react-flow')
+  return !!canvas && !!selection.anchorNode && !canvas.contains(selection.anchorNode)
+}
 
 /**
  * Which canvas renderer draws a block. A group is the one block that hosts its
@@ -621,13 +652,17 @@ export default function EditorApp() {
     setDirty(contentSignature !== savedSignatureRef.current)
   }, [contentSignature])
 
-  // Holding Space is the canvas multi-select key: a drag from blank canvas draws a
-  // box, a click on a node adds it to the selection. React Flow cannot be asked to
-  // watch the key itself here (a trusted Space never reaches its window-level handler,
-  // see specs/2026-10-16-canvas-box-select-design.md), so both halves of the gesture
-  // are driven from our own key state. Space inside a text field stays a typed space.
+  // Holding Space is the canvas multi-select key: a drag draws a box from ANYWHERE
+  // (including straight over a node), a press on a node adds it to the selection.
+  // React Flow cannot be asked to watch the key itself here (a trusted Space never
+  // reaches its window-level handler, see specs/2026-10-16-canvas-box-select-design.md),
+  // so every half of the gesture is driven from our own key state: the store flag makes
+  // the pick additive, the hit-test settles it once the node layer goes transparent, and
+  // the canvas class is what makes that layer transparent. Space in a text field stays a
+  // typed space.
   const spaceDown = useSpaceSelect()
   useSpaceMultiSelect(spaceDown)
+  useSpaceNodePick(spaceDown)
 
   // Native beforeunload prompt: catches the browser's window-close button on
   // MV3 popup windows, which the in-app Ctrl+W interceptor can't reach.
@@ -1647,11 +1682,22 @@ export default function EditorApp() {
         undoCanvasChange()
       } else if (mod && e.key.toLowerCase() === 'c') {
         // Ctrl/Cmd+C copies the SELECTED blocks to the editor's block clipboard.
-        // Two cases are left to the browser: typing in a field, and a real text
-        // selection on the page — stealing either would break ordinary copying.
-        if (isEditableTarget(e.target)) return
-        if (window.getSelection()?.toString()) return
-        if (!nodes.some((n) => n.selected)) return
+        // The browser keeps the keystroke only when the user has TEXT picked —
+        // highlighted inside the focused field, or a real selection outside the canvas.
+        // Anything else is the canvas's own copy: a caret parked in a parameter field and
+        // the leftover selection a rubber band drags across node labels must not turn the
+        // keystroke into a no-op (user report: 「点复制按钮能粘贴，ctrl+c 没反应」).
+        const hasBlockSelection = nodes.some((n) => n.selected)
+        if (browserOwnsCopyKey(e.target)) return
+        if (!hasBlockSelection) {
+          // A field with nothing highlighted still needs its own keystroke; only an
+          // empty CANVAS selection is worth explaining, because that is the silent one.
+          if (isEditableTarget(e.target)) return
+          e.preventDefault()
+          toast.show(t('nodeCopyNothingSelected'), 'info')
+          return
+        }
+        window.getSelection()?.removeAllRanges()
         e.preventDefault()
         void copyNode()
       } else if (mod && e.key.toLowerCase() === 'v') {
@@ -1680,6 +1726,8 @@ export default function EditorApp() {
     nodes,
     copyNode,
     pasteClipboard,
+    toast,
+    t,
   ])
 
   // Save / Don't save / Cancel prompt for closing the popup window with
@@ -2285,7 +2333,7 @@ export default function EditorApp() {
           t={t}
         />
 
-        <div className="wf-canvas-wrap">
+        <div className={spaceDown ? 'wf-canvas-wrap wf-canvas-wrap--space-box' : 'wf-canvas-wrap'}>
           <ReactFlow
             nodes={flowNodes}
             edges={edgeWithHighlight}
@@ -2324,6 +2372,10 @@ export default function EditorApp() {
             // box that begins over a node must not silently move that node.
             selectionKeyCode={null}
             selectionOnDrag={spaceDown}
+            // A press has to travel this far before it is a box, which is the same
+            // number useSpaceNodePick uses to decide a press was a pick. Default is 1px,
+            // so an ordinary hand-tremor click would have been read as an (empty) box.
+            paneClickDistance={spaceDown ? SPACE_CLICK_TOLERANCE : undefined}
             panOnDrag={spaceDown ? [1, 2] : true}
             nodesDraggable={spaceDown ? false : true}
             panActivationKeyCode={null}

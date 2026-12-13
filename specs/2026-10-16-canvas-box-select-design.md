@@ -118,3 +118,46 @@ React Flow 的 `useKeyPress(multiSelectionKeyCode)` 同样看不见可信 Space�
 - 真实浏览器（`tmp/space-multiselect-probe.mjs`）：Shift 描边不再选中；Space 描边照旧；
   Space 连点 n1/n2/n3 递增选中；松手后普通点选恢复替换；空格多选 → Ctrl+C → 另一窗口 Ctrl+V
   仍带连线；顶部工具栏在有选中时给出「复制选中算子」按钮。
+
+## 6. 修订（2026-12-13）：框选可从节点上起手，Ctrl+C 不再被焦点吃掉
+
+裁定来源：用户复测后说「之前没有框选，只有多选和复制两个按钮」「点复制按钮，粘贴就能生效。
+但是 ctrl+c 就没有反应」「我希望是空格框选 然后 ctrl+c 复制 ctrl+v 粘贴」。
+按钮可用而键盘不可用，说明复制逻辑没问题，断点在**按键的守卫**与**描边的起手点**。
+
+### 6.1 框选只能从 pane 起手（实测）
+
+`Pane.onPointerDownCapture` 的条件是 `selectionOnDrag && eventTargetIsContainer`，
+而 `eventTargetIsContainer` 要求 `event.target` 就是 `.react-flow__pane`。xyflow 基础样式把
+节点/连线/选择框层重新开成 `pointer-events: all`，所以按住空格从**节点或连线上方**起手时
+target 是节点，描边根本不启动（选中 `[]`、剪贴板 `null`、无任何提示）。
+`tmp/box-copy-vr.mjs` 对 `dist/` 的五个变体：空白起手 ✅、节点上起手 ❌、点过节点后 ✅、
+面板搜索框聚焦后 ✅、目标窗口聚焦节点后粘贴 ✅——只有「起手压在节点上」这一条断。
+
+修法（不另造选择系统）：Space 期间给画布容器加 `wf-canvas-wrap--space-box`，
+CSS 让节点层、连线层、遗留的多选框对指针透明 → target 变回 pane → 描边从任意处都能起。
+副作用是节点自身的 click 也不再生效，所以点选一半改由 `useSpaceNodePick` 完成：
+它在 capture 阶段（早于 React Flow 读 `userSelectionRect` 的 bubble 处理）把这次静止按下
+判为点选，用 store 自带的 `addSelectedNodes` / `unselectNodesAndEdges` 加选或减选——
+加选语义依旧来自 §5 的 `multiSelectionActive` 镜像，不是第二套选择状态。
+同时把 `paneClickDistance` 在 Space 期间设成同一个阈值（4px），让「点选」与「描边」
+的分界和 React Flow 自己的判定一致（默认 1px，手抖都会被当成描边）。
+
+### 6.2 Ctrl+C 的让位条件收窄
+
+原分支无条件把 Ctrl+C 让给「焦点在输入框」和「页面存在原生文本选区」。用户的工作流很密，
+先点进参数框（或 CodeMirror）再按住空格描边时：Space 被当成打字 → 根本没有框选；
+Ctrl+C 又被让给字段 → 静默无反应；而工具栏按钮不受焦点影响 → 能复制。这正是三条反馈。
+
+现在 `browserOwnsCopyKey` 只在**用户真的选中了文字**时把键交还浏览器：聚焦字段自身有选区，
+或画布之外存在文本选区。光标的caret、画布里描边顺带刷出的文本选区都不再算，
+复制前 `removeAllRanges()` 清掉它。没有任何算子被选中时给 toast 提示该怎么做，
+不再静默返回（`nodeCopyNothingSelected`，en/zh 两语）。
+
+### 6.3 验收（更新）
+
+- `tests/space-select.spec.ts`：`useSpaceNodePick` 六条——静止点选加选、已选中的再按取消、
+  超过阈值改由描边接管、空白处与非可选节点不动选中、静止按下清掉 `userSelectionRect`
+  以躲开 pane 的选中重置、未按空格时不挂监听。
+- 人工（扩展真实 Chrome）见 `memory/2026-12-13.md`：节点上起手描边 → Ctrl+C →
+  另一窗口 Ctrl+V；焦点留在参数框时 Ctrl+C 仍复制算子；选中文字时 Ctrl+C 仍复制文字。

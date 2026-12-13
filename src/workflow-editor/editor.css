@@ -61,6 +61,21 @@
   border: none;
 }
 
+/* Space is the box-select key, and xyflow only starts a box when the pointerdown
+   target IS the pane (Pane.onPointerDownCapture: `selectionOnDrag &&
+   eventTargetIsContainer`). Its base sheet re-arms the node, handle and edge layers
+   with `pointer-events: all`, so a band that begins on top of a node — the normal
+   gesture once the canvas is crowded — used to draw nothing at all. While Space is
+   held these layers let the pointer through to the pane; the click half is served by
+   useSpaceNodePick, which hit-tests the press itself. */
+.wf-canvas-wrap--space-box .react-flow__node,
+.wf-canvas-wrap--space-box .react-flow__node *,
+.wf-canvas-wrap--space-box .react-flow__edge,
+.wf-canvas-wrap--space-box .react-flow__edge *,
+.wf-canvas-wrap--space-box .react-flow__nodesselection-rect {
+  pointer-events: none;
+}
+
 /* --- Nodes --------------------------------------------------------------- */
 .wf-node {
   position: relative;

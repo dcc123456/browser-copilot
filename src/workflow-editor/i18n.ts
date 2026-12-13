@@ -266,6 +266,8 @@ export const EDITOR_STRINGS = {
     nodeCopied: 'Block copied — paste it in another editor window',
     nodeCopiedMany: '{count} blocks copied — paste them in another editor window',
     nodeCopyFailed: 'Could not copy the block',
+    nodeCopyNothingSelected:
+      'Nothing selected — hold Space and drag a box over the blocks, then press Ctrl+C',
     nodePasted: 'Block pasted',
     nodePastedMany: '{count} blocks pasted',
     nodePasteFailed: 'Could not paste the blocks',
@@ -767,6 +769,7 @@ export const EDITOR_STRINGS = {
     nodeCopied: '算子已复制，可在其他编辑窗口粘贴',
     nodeCopiedMany: '已复制 {count} 个算子，可在其他编辑窗口粘贴',
     nodeCopyFailed: '复制算子失败',
+    nodeCopyNothingSelected: '当前没有选中算子：按住空格拖出一个框圈住算子，再按 Ctrl+C',
     nodePasted: '算子已粘贴',
     nodePastedMany: '已粘贴 {count} 个算子',
     nodePasteFailed: '粘贴算子失败',
