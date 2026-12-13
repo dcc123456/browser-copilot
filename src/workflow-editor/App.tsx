@@ -100,6 +100,7 @@ import {
 } from '../lib/workflow/group'
 import { blockEntryOf, canvasFieldsOf, storedNodeOf } from '../lib/workflow/node-shape'
 import { withCurrentLayout } from '../lib/workflow/workflow-versions'
+import { mergeColumnNames, normalizeColumnNames } from '../lib/workflow/data-table'
 import { edgeTypes } from './flow/CustomEdge'
 import {
   applyConnection,
@@ -399,6 +400,18 @@ export default function EditorApp() {
   const [parametersOpen, setParametersOpen] = useState(false)
   const [parametersSaving, setParametersSaving] = useState(false)
 
+  /**
+   * Manually defined data-table column names (Automa's `workflow.dataColumns`).
+   * The Data table panel owns this list; block forms suggest it so "insert to
+   * column" is a pick instead of a guess, and both run hosts seed the table rows
+   * with these keys so an empty column still exists in exports and loops.
+   */
+  const [dataColumns, setDataColumns] = useState<string[]>([])
+  const setDataColumnsSafe = useCallback(
+    (next: string[]) => setDataColumns(normalizeColumnNames(next)),
+    [],
+  )
+
   const reactFlow = useReactFlow()
   const loadedRef = useRef(false)
   /** Content fingerprint of the last loaded/saved graph; see `contentSignature`. */
@@ -572,6 +585,7 @@ export default function EditorApp() {
           settings: wf.settings ?? m.settings,
         }))
         setParameterValues(wf.parameterValues ?? {})
+        setDataColumns(wf.dataColumns ?? [])
         const flowNodes = wf.drawflow.nodes.map(toFlowNode)
         setNodes(flowNodes)
         // healEdgeHandles: React Flow silently DROPS edges whose stored
@@ -612,6 +626,7 @@ export default function EditorApp() {
       const folderId = params.get('folder')
       if (folderId) newWorkflowFolderRef.current = folderId
       setWorkflowId(id)
+      setDataColumns([])
       // Seed every new workflow with a Trigger block (Automa always does): it is
       // where the workflow name, trigger type and run settings are edited.
       const triggerBlock = BLOCK_BY_ID.get('trigger')
@@ -637,8 +652,9 @@ export default function EditorApp() {
         nodes: nodes.map(toWorkflowNode),
         edges: edges.map(workflowEdgeOf),
         meta,
+        dataColumns,
       }),
-    [nodes, edges, meta],
+    [nodes, edges, meta, dataColumns],
   )
 
   useEffect(() => {
@@ -1056,11 +1072,12 @@ export default function EditorApp() {
       // denormalize it into the top-level field so the workflows list chip
       // and background listeners see the current launch type right on save.
       trigger: triggerFromNodes(wfNodes) ?? meta.trigger,
+      ...(dataColumns.length > 0 ? { dataColumns } : {}),
       ...(Object.keys(parameterValues).length > 0 ? { parameterValues } : {}),
       settings: meta.settings,
       ...(newWorkflowFolderRef.current ? { folderId: newWorkflowFolderRef.current } : {}),
     }
-  }, [workflowId, nodes, edges, meta, parameterValues, reactFlow, t])
+  }, [workflowId, nodes, edges, meta, dataColumns, parameterValues, reactFlow, t])
 
   const handleSave = useCallback(async (): Promise<boolean> => {
     const wf = await buildWorkflow()
@@ -1794,6 +1811,17 @@ export default function EditorApp() {
 
   const tableUsage = useMemo(() => dataTableUsage(nodes.map(toWorkflowNode)), [nodes])
 
+  /**
+   * What block forms suggest: the panel's manual columns first, then anything a
+   * writer names that the panel hasn't been told about. Suggestions stay a
+   * superset so a typed column is never hidden, while the panel edits only the
+   * manual list.
+   */
+  const suggestedColumns = useMemo(
+    () => mergeColumnNames(dataColumns, tableUsage.columns),
+    [dataColumns, tableUsage.columns],
+  )
+
   /** Pick and center one node from the data-table panel. */
   const focusTableNode = useCallback(
     (id: string) => {
@@ -1931,9 +1959,10 @@ export default function EditorApp() {
       updatedAt: 0,
       drawflow: { nodes: wfNodes, edges: edges.map(workflowEdgeOf) },
       trigger: triggerFromNodes(wfNodes) ?? meta.trigger,
+      ...(dataColumns.length > 0 ? { dataColumns } : {}),
       settings: meta.settings,
     }
-  }, [workflowId, nodes, edges, meta])
+  }, [workflowId, nodes, edges, meta, dataColumns])
 
   /**
    * Switches the workflow to a stored version as ONE undoable step.
@@ -1963,10 +1992,14 @@ export default function EditorApp() {
         settings: laid.settings ?? meta.settings,
         trigger,
       }
+      // A version recorded before the column schema existed carries no list, and
+      // applying such a version must not silently erase columns the user defined.
+      const nextColumns = laid.dataColumns ? normalizeColumnNames(laid.dataColumns) : dataColumns
       pushHistory()
       setNodes(flowNodes)
       setEdges(canvasEdges)
       setMeta(nextMeta)
+      setDataColumns(nextColumns)
       setDirty(true)
       try {
         await sendCommand({
@@ -1977,6 +2010,7 @@ export default function EditorApp() {
             description: nextMeta.description,
             settings: nextMeta.settings,
             trigger,
+            dataColumns: nextColumns,
           },
         })
         // Storage now holds exactly what the canvas shows: move the edit
@@ -1985,6 +2019,7 @@ export default function EditorApp() {
           nodes: flowNodes.map(toWorkflowNode),
           edges: canvasEdges.map(workflowEdgeOf),
           meta: nextMeta,
+          dataColumns: nextColumns,
         })
         setDirty(false)
       } catch (e) {
@@ -1995,7 +2030,7 @@ export default function EditorApp() {
         throw e
       }
     },
-    [meta, pushHistory, setDirty, versionCurrent],
+    [meta, dataColumns, pushHistory, setDirty, versionCurrent],
   )
 
   // Picking a credential secures its `get-secret` producer here; the pure patcher
@@ -2264,6 +2299,7 @@ export default function EditorApp() {
               // node.
               key={editNode.id}
               block={editBlock}
+              columnNames={suggestedColumns}
               nodeName={editorLocale.blockName(editBlock.id, editBlock.name)}
               data={editNode.data.blockData}
               onChange={(patch) => {
@@ -2518,6 +2554,7 @@ export default function EditorApp() {
               <BlockEditForm
                 key={`${childEdit.nodeId}-${childEdit.index}`}
                 block={childEdit.block}
+                columnNames={suggestedColumns}
                 nodeName={String(childEdit.child.data['description'] ?? childEdit.block.name)}
                 data={childEdit.child.data}
                 onChange={(patch) => patchGroupChild(childEdit.nodeId, childEdit.index, patch)}
@@ -2545,6 +2582,8 @@ export default function EditorApp() {
           onClose={() => setDataTableOpen(false)}
           usage={tableUsage}
           onFocusNode={focusTableNode}
+          columns={dataColumns}
+          onColumns={setDataColumnsSafe}
         />
         <VersionHistoryPanel
           open={versionsOpen}

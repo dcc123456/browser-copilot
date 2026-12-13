@@ -3,9 +3,9 @@
  *
  * Deletes table columns (or all columns) and/or variables (`data.deleteList`,
  * items shaped `{ type: 'table' | 'variable', columnId?, variableName? }`).
- * Table column names normally come from the workflow's table schema; without
- * that in the editor the table target is a [All columns] / [Column] select
- * followed by a free-text column id, matching Automa's field names.
+ * With columns defined on the workflow the target is the [All columns] + column
+ * dropdown Automa shows; without any, it degrades to the select plus a free-text
+ * column id. Field names match Automa's either way.
  *
  * @module workflow-editor/blocks/batchC/EditDeleteData
  */
@@ -13,6 +13,7 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { Field, IconButton, Select, TextArea, TextInput } from '../shared/Field'
 import { str } from '../shared/InteractionBase'
+import { useDataTableColumns } from '../shared/ColumnsContext'
 import type { EditFormProps } from '../EditForms'
 import { arr } from './shared'
 
@@ -31,6 +32,7 @@ function readList(raw: unknown): DeleteItem[] {
 }
 
 export default function EditDeleteData({ data, onChange }: EditFormProps) {
+  const columns = useDataTableColumns()
   const list = readList(data.deleteList)
 
   const commit = (next: DeleteItem[]) => onChange({ deleteList: next })
@@ -94,20 +96,38 @@ export default function EditDeleteData({ data, onChange }: EditFormProps) {
             </Field>
           ) : (
             <Field label="Column">
-              <Select
-                value={item.columnId === '[all]' ? '[all]' : 'column'}
-                onChange={(v) => patchItem(index, { columnId: v === '[all]' ? '[all]' : '' })}
-                options={[
-                  { value: '[all]', label: '[All columns]' },
-                  { value: 'column', label: 'Column' },
-                ]}
-              />
-              {item.columnId !== '[all]' && (
-                <TextInput
+              {columns.length > 0 ? (
+                <Select
                   value={item.columnId}
-                  placeholder="Column id / name"
                   onChange={(v) => patchItem(index, { columnId: v })}
+                  // A stored name the panel later dropped must stay visible, or
+                  // the select would silently point at another column.
+                  options={[
+                    { value: '[all]', label: '[All columns]' },
+                    ...(columns.includes(item.columnId) || item.columnId === '[all]'
+                      ? []
+                      : [{ value: item.columnId, label: item.columnId }]),
+                    ...columns.map((column) => ({ value: column, label: column })),
+                  ]}
                 />
+              ) : (
+                <>
+                  <Select
+                    value={item.columnId === '[all]' ? '[all]' : 'column'}
+                    onChange={(v) => patchItem(index, { columnId: v === '[all]' ? '[all]' : '' })}
+                    options={[
+                      { value: '[all]', label: '[All columns]' },
+                      { value: 'column', label: 'Column' },
+                    ]}
+                  />
+                  {item.columnId !== '[all]' && (
+                    <TextInput
+                      value={item.columnId}
+                      placeholder="Column id / name"
+                      onChange={(v) => patchItem(index, { columnId: v })}
+                    />
+                  )}
+                </>
               )}
             </Field>
           )}

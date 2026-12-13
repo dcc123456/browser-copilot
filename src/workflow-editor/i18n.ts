@@ -118,16 +118,24 @@ export const EDITOR_STRINGS = {
     dataTable: 'Data table',
     dataTableTitle: 'Workflow data table',
     dataTableIntro:
-      'The data table is not a separate operator: it is the run-scoped dataTable variable your workflow fills while it runs. There is no schema to configure — columns appear when a writer names them.',
+      'The data table is the run-scoped dataTable variable your workflow fills while it runs. Define its columns here and every "insert to column" field becomes a dropdown; blocks can still write a name you did not list.',
     dataTableHowTo: 'How to use it',
     dataTableHowWrite:
-      'Write: on any extraction block (get text, attribute value, read page, webhook, …) enable "save data" and name the column; insert data can append a whole row.',
+      'Write: on any extraction block (get text, attribute value, read page, webhook, …) enable "save data" and pick the column; insert data can append a whole row.',
     dataTableHowRead:
       'Read: export data, loop data, sort data, data mapping and delete data all operate on the table by default.',
     dataTableHowInspect:
       'Inspect: keep execution logs or debug mode on, then open Run logs after a run to see the collected rows.',
-    dataTableColumns: 'Columns written by this workflow',
-    dataTableNoColumns: 'No column names yet — enable "save data" and fill in the column.',
+    dataTableDefine: 'Table columns',
+    dataTableDefineHint:
+      'Defined columns are created empty when a run starts, so they show up in the variable inspector, loops and exports even before a block writes to them.',
+    dataTableColumnPlaceholder: 'Column name',
+    dataTableAddColumn: 'Add column',
+    dataTableRenameColumn: 'Rename column',
+    dataTableRemoveColumn: 'Remove column',
+    dataTableNoSchema: 'No columns defined yet — add one, or let a writer create it below.',
+    dataTableDetected: 'Named by blocks but not defined',
+    dataTableAdopt: 'Add to the table columns',
     dataTableWriters: 'Writers',
     dataTableReaders: 'Readers',
     dataTableEmpty: 'No block in this workflow touches the data table yet.',
@@ -631,15 +639,23 @@ export const EDITOR_STRINGS = {
     dataTable: '数据表',
     dataTableTitle: '工作流数据表',
     dataTableIntro:
-      '数据表不是单独的算子：它是工作流运行时在内存里维护的 dataTable 变量。它没有需要配置的结构，列名由写入它的算子决定。',
+      '数据表是工作流运行时在内存里维护的 dataTable 变量。在这里定义列名后，所有「插入到列」都会变成下拉选择；算子仍然可以写入你没登记的列名。',
     dataTableHowTo: '怎么用',
     dataTableHowWrite:
-      '写入：在任意提取类算子（获取文本、属性值、读取页面、Webhook 等）里打开「保存数据」并填写列名；插入数据算子可以一次追加整行。',
+      '写入：在任意提取类算子（获取文本、属性值、读取页面、Webhook 等）里打开「保存数据」并选择列名；插入数据算子可以一次追加整行。',
     dataTableHowRead: '读取：导出数据、循环数据、排序数据、数据映射、删除数据默认都读取这张表。',
     dataTableHowInspect:
       '查看内容：打开执行日志或调试模式，运行结束后在「运行日志」里查看收集到的行。',
-    dataTableColumns: '本工作流写入的列',
-    dataTableNoColumns: '还没有列名 —— 打开「保存数据」并填写列名。',
+    dataTableDefine: '数据表列',
+    dataTableDefineHint:
+      '运行开始时，已定义的列会先建出一行空值，所以在变量面板、循环数据、导出数据里都能看到它们，不必等算子先写入。',
+    dataTableColumnPlaceholder: '列名',
+    dataTableAddColumn: '添加列',
+    dataTableRenameColumn: '重命名列',
+    dataTableRemoveColumn: '删除列',
+    dataTableNoSchema: '还没有定义列 —— 先加一个，或由下面的算子写入时自动产生。',
+    dataTableDetected: '算子已写入但未定义',
+    dataTableAdopt: '加入数据表列',
     dataTableWriters: '写入方',
     dataTableReaders: '读取方',
     dataTableEmpty: '本工作流还没有算子读写数据表。',

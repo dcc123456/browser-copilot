@@ -4,8 +4,9 @@
  * Maps source properties to destination properties from either the table or a
  * variable. `data.sources` is a list of `{ id, name, destinations: [{id,name}] }`.
  * Automa edits it in a modal with table-column autocomplete on the source
- * name; the editor has no live column list, so both sides are plain text
- * inputs with add/remove buttons. Output goes to a table column or variable.
+ * name; the source side gets exactly that when the workflow defines columns,
+ * while the destination stays a plain name input. Output goes to a table column
+ * or variable.
  *
  * Fields: dataSource ('table' | 'variable'), varSourceName, sources[],
  * dataColumn / saveData / assignVariable / variableName.
@@ -18,6 +19,7 @@ import { Field, IconButton, Select, TextArea, TextInput } from '../shared/Field'
 import PopupField from '../shared/PopupField'
 import { str } from '../shared/InteractionBase'
 import { useEditorLocale } from '../../locale-context'
+import { useColumnList } from '../shared/ColumnsContext'
 import type { EditFormProps } from '../EditForms'
 import { AssignVariable, SaveToTable, id } from './shared'
 
@@ -51,6 +53,7 @@ function readSources(raw: unknown): MapSource[] {
 
 export default function EditDataMapping({ data, onChange }: EditFormProps) {
   const { bt } = useEditorLocale()
+  const columnList = useColumnList()
   const dataSource = str(data, 'dataSource') || 'table'
   const sources = readSources(data.sources)
   const destinationCount = sources.reduce((total, source) => total + source.destinations.length, 0)
@@ -148,6 +151,7 @@ export default function EditDataMapping({ data, onChange }: EditFormProps) {
                   value={source.name}
                   placeholder="Source property"
                   onChange={(v) => renameSource(sIndex, v)}
+                  list={dataSource === 'table' ? columnList : undefined}
                 />
                 <IconButton
                   icon={Trash2}

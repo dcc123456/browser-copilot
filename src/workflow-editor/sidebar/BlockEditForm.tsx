@@ -18,6 +18,7 @@ import { operatorDocsUrl } from '../../lib/workflow/docs-links'
 import { operatorCarriesGoal } from '../../lib/workflow/operator-registry'
 import NumberInput from '../../ui/NumberInput'
 import { EditForms } from '../blocks/EditForms'
+import { DataTableColumnsProvider } from '../blocks/shared/ColumnsContext'
 import { Expand, Switch, TextArea, TextInput } from '../blocks/shared/Field'
 import NodeGoalInspector from './NodeGoalInspector'
 import type { TranslateFn } from '../i18n'
@@ -36,6 +37,13 @@ export interface BlockEditFormProps {
    * promise a verification that cannot happen.
    */
   hideGoal?: boolean
+  /**
+   * The workflow's data-table column names (panel-defined plus any a block
+   * already writes). Wrapped here rather than passed to each form so every host
+   * of a block form — the side-panel overlay, the group-child modal, and the
+   * dialog fields a form opens through a portal — suggests the same list.
+   */
+  columnNames?: readonly string[]
 }
 
 /**
@@ -119,6 +127,7 @@ export default function BlockEditForm({
   onBack,
   t,
   hideGoal = false,
+  columnNames = [],
 }: BlockEditFormProps) {
   const { blockName, bt, locale } = useEditorLocale()
   const EditComponent = block.editComponent ? EditForms[block.editComponent] : undefined
@@ -158,9 +167,13 @@ export default function BlockEditForm({
         ) : block.disableEdit ? (
           <p className="wf-form-note">{bt('This block has no editable settings.')}</p>
         ) : EditComponent ? (
-          <EditComponent data={data} onChange={onChange} blockId={block.id} />
+          <DataTableColumnsProvider columns={columnNames}>
+            <EditComponent data={data} onChange={onChange} blockId={block.id} />
+          </DataTableColumnsProvider>
         ) : (
-          <GenericForm data={data} onChange={onChange} />
+          <DataTableColumnsProvider columns={columnNames}>
+            <GenericForm data={data} onChange={onChange} />
+          </DataTableColumnsProvider>
         )}
 
         {/* Goal + success criteria sit BELOW the block's own fields (and the

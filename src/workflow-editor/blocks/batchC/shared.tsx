@@ -13,6 +13,7 @@
 import type { ReactNode } from 'react'
 import type { EditFormProps } from '../EditForms'
 import OutputVariableFields from '../shared/OutputVariableFields'
+import { useColumnList } from '../shared/ColumnsContext'
 import { Checkbox, Field, TextInput } from '../shared/Field'
 
 let counter = 0
@@ -40,9 +41,10 @@ export function AssignVariable(props: Pick<EditFormProps, 'data' | 'onChange'>) 
   )
 }
 
-/** "Insert to table" dataColumn row kept simple (no live column list yet). */
+/** "Insert to table" dataColumn row, suggesting the workflow's column list. */
 export function SaveToTable({ data, onChange }: Pick<EditFormProps, 'data' | 'onChange'>) {
   const saveData = data.saveData === true
+  const columnList = useColumnList()
   return (
     <>
       <Checkbox
@@ -56,6 +58,7 @@ export function SaveToTable({ data, onChange }: Pick<EditFormProps, 'data' | 'on
             value={typeof data.dataColumn === 'string' ? data.dataColumn : ''}
             placeholder="Column id / name"
             onChange={(v) => onChange({ dataColumn: v })}
+            list={columnList}
             noSlash
           />
         </Field>

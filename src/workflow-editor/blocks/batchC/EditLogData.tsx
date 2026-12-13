@@ -3,14 +3,14 @@
  *
  * Fetches the latest log data of a workflow and stores it in a table column or
  * a variable. The workflow is picked from the saved-workflow dropdown (the
- * shared {@link WorkflowPicker}, same source as execute-workflow); table
- * columns are not enumerated in this build, so the data column is a text field
- * instead of Automa's <insert-workflow-data> select.
+ * shared {@link WorkflowPicker}, same source as execute-workflow); the data
+ * column is a text field suggesting the workflow's defined columns.
  *
  * @module workflow-editor/blocks/batchC/EditLogData
  */
 
 import { useEditorLocale } from '../../locale-context'
+import { useColumnList } from '../shared/ColumnsContext'
 import { Field, TextArea, TextInput } from '../shared/Field'
 import WorkflowPicker from '../shared/WorkflowPicker'
 import { str } from '../shared/InteractionBase'
@@ -19,6 +19,7 @@ import { AssignVariable } from './shared'
 
 export default function EditLogData({ data, onChange }: EditFormProps) {
   const { bt } = useEditorLocale()
+  const columnList = useColumnList()
   const workflowId = str(data, 'workflowId')
   return (
     <div className="wf-form">
@@ -45,6 +46,7 @@ export default function EditLogData({ data, onChange }: EditFormProps) {
               value={typeof data.dataColumn === 'string' ? data.dataColumn : ''}
               placeholder="Select column"
               onChange={(v) => onChange({ dataColumn: v, saveData: true })}
+              list={columnList}
               noSlash
             />
           </Field>

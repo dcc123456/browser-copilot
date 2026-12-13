@@ -218,6 +218,21 @@ export function asWorkflow(value: unknown): Workflow | null {
     // would erase every value the panel set on the very next editor save.
     ...(isParameterValueMap(v.parameterValues) ? { parameterValues: v.parameterValues } : {}),
     ...(v.table !== undefined ? { table: v.table } : {}),
+    // Manual data-table column list (Automa's dataColumns). Without this guard
+    // the whitelist would drop it on the next save, erasing every column the
+    // user defined in the panel.
+    ...(Array.isArray(v.dataColumns)
+      ? {
+          dataColumns: [
+            ...new Set(
+              v.dataColumns
+                .filter((name): name is string => typeof name === 'string')
+                .map((name) => name.trim())
+                .filter((name) => name !== ''),
+            ),
+          ],
+        }
+      : {}),
     // Revisioning lives at the TOP level, so it needs its own guard: dropping
     // it made every save erase the audit line the repair/generation paths just
     // wrote, and `currentRevisionOf` read 0 on a workflow with a history.

@@ -332,6 +332,13 @@ export interface Workflow {
   /** Backing data-store reference (e.g. a spreadsheet table id). */
   table?: unknown
   /**
+   * Manually defined data-table columns (names, in insertion order). Mirrors
+   * Automa's `workflow.dataColumns`: the panel list users build themselves, the
+   * source for column dropdowns in block forms, and seeded into
+   * `variables.dataTable` when a run starts so an empty column still exports.
+   */
+  dataColumns?: string[]
+  /**
    * Upstream marketplace provenance, set when this workflow was applied from
    * the shared catalog. It is the identity used for "already added" and for
    * detecting an upstream update; it is never sent back when republishing.

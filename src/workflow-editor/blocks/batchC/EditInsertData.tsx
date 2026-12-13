@@ -5,8 +5,8 @@
  * items shaped `{ type: 'table' | 'variable', name, value, ... }`). The Vue
  * form edits this list inside a modal and supports file imports (path, base64,
  * CSV/XLSX parsing via Papa/xlsx). File access is out of scope here; each item
- * offers a type select, a name (variable name or table column — a text field
- * since live columns aren't available in the editor), and a value textarea.
+ * offers a type select, a name (variable name, or a table column suggested from
+ * the workflow's column list), and a value textarea.
  *
  * @module workflow-editor/blocks/batchC/EditInsertData
  */
@@ -16,6 +16,7 @@ import { Field, IconButton, Select, TextArea, TextInput } from '../shared/Field'
 import PopupField from '../shared/PopupField'
 import { str } from '../shared/InteractionBase'
 import { useEditorLocale } from '../../locale-context'
+import { useColumnList } from '../shared/ColumnsContext'
 import type { EditFormProps } from '../EditForms'
 import { arr, id } from './shared'
 
@@ -42,6 +43,7 @@ function readList(raw: unknown): InsertItem[] {
 
 export default function EditInsertData({ data, onChange }: EditFormProps) {
   const { bt } = useEditorLocale()
+  const columnList = useColumnList()
   const list = readList(data.dataList)
 
   const commit = (next: InsertItem[]) => onChange({ dataList: next })
@@ -112,6 +114,7 @@ export default function EditInsertData({ data, onChange }: EditFormProps) {
                       value={item.name}
                       placeholder={item.type === 'variable' ? 'abc123' : 'Column id / name'}
                       onChange={(v) => patchItem(index, { name: v })}
+                      list={item.type === 'variable' ? undefined : columnList}
                       noSlash
                     />
                   </Field>

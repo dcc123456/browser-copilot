@@ -13,6 +13,7 @@ import type { EditFormProps } from '../EditForms'
 import SaveOutputs from './SaveOutputs'
 import { Checkbox, Field, Select, TextArea, TextInput } from '../shared/Field'
 import { bool, num, str } from '../shared/InteractionBase'
+import { useColumnList } from '../shared/ColumnsContext'
 import SelectorField from '../shared/SelectorField'
 
 const TYPES = [
@@ -27,6 +28,7 @@ const EXTS = [
 ]
 
 export default function EditTakeScreenshot({ data, onChange }: EditFormProps) {
+  const columnList = useColumnList()
   const type = str(data, 'type') || 'page'
   const ext = str(data, 'ext') || 'png'
   const saveToComputer = bool(data, 'saveToComputer')
@@ -110,6 +112,7 @@ export default function EditTakeScreenshot({ data, onChange }: EditFormProps) {
             value={str(data, 'dataColumn')}
             placeholder="Select column"
             onChange={(v) => onChange({ dataColumn: v })}
+            list={columnList}
             noSlash
           />
         </Field>

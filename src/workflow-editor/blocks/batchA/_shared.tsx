@@ -4,9 +4,9 @@
  * - `AssignVariableFields` / `TableFields` / `ExtraRowFields` are the React
  *   port of Automa's `InsertWorkflowData.vue` (the "Assign to variable" /
  *   "Insert to table" / "Add extra row" group used at the bottom of the
- *   get-value forms). Automa's table-column dropdown is fed by the live
- *   workflow's columns, which the React editor does not expose yet, so the
- *   column selectors are rendered as plain text inputs.
+ *   get-value forms). Column fields are text inputs bound to the workflow's
+ *   column list (see shared/ColumnsContext), so a defined column is one pick
+ *   away while a new name can still be typed.
  * - `nanoid` is a tiny id generator used for the loop block's `loopId`,
  *   matching Automa's `nanoid(6)` (non-secure alphabet).
  *
@@ -14,6 +14,7 @@
  */
 import type { EditFormProps } from '../EditForms'
 import OutputVariableFields from '../shared/OutputVariableFields'
+import { useColumnList } from '../shared/ColumnsContext'
 import { Checkbox, Field, TextInput } from '../shared/Field'
 import type { Patch } from '../shared/Field'
 
@@ -33,9 +34,8 @@ export function AssignVariableFields(props: Pick<EditFormProps, 'data' | 'onChan
 }
 
 /**
- * "Insert to table" checkbox + column picker. Automa fills the column
- * dropdown from the current workflow's columns; here the column name is a
- * free-text input.
+ * "Insert to table" checkbox + column picker. The column field suggests the
+ * workflow's defined columns (datalist) and still accepts a new name.
  */
 export function TableFields({
   data,
@@ -45,6 +45,7 @@ export function TableFields({
   onChange: Patch
 }) {
   const saveData = data.saveData === true
+  const columnList = useColumnList()
   return (
     <>
       <Checkbox
@@ -58,6 +59,7 @@ export function TableFields({
             value={typeof data.dataColumn === 'string' ? data.dataColumn : ''}
             placeholder="Select column"
             onChange={(v) => onChange({ dataColumn: v })}
+            list={columnList}
             noSlash
           />
         </Field>
@@ -75,6 +77,7 @@ export function ExtraRowFields({
   onChange: Patch
 }) {
   const addExtraRow = data.addExtraRow === true
+  const columnList = useColumnList()
   return (
     <>
       <Checkbox
@@ -96,6 +99,8 @@ export function ExtraRowFields({
               value={typeof data.extraRowDataColumn === 'string' ? data.extraRowDataColumn : ''}
               placeholder="Select column"
               onChange={(v) => onChange({ extraRowDataColumn: v })}
+              list={columnList}
+              noSlash
             />
           </Field>
         </>

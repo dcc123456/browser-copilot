@@ -15,6 +15,7 @@ import type { EditFormProps } from '../EditForms'
 import { Checkbox, Field, NumberInput, Select, TextArea, TextInput } from '../shared/Field'
 import Modal from '../../ui/Modal'
 import { bool, num, str } from '../shared/InteractionBase'
+import { useColumnList } from '../shared/ColumnsContext'
 import { useEditorLocale } from '../../locale-context'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']
@@ -40,6 +41,7 @@ function asHeaders(value: unknown): Header[] {
 
 export default function EditWebhook({ data, onChange }: EditFormProps) {
   const { bt } = useEditorLocale()
+  const columnList = useColumnList()
   const method = str(data, 'method') || 'POST'
   const contentType = str(data, 'contentType') || 'json'
   const responseType = str(data, 'responseType') || 'json'
@@ -267,6 +269,7 @@ export default function EditWebhook({ data, onChange }: EditFormProps) {
                 value={str(data, 'dataColumn')}
                 placeholder="Column name"
                 onChange={(v) => onChange({ dataColumn: v })}
+                list={columnList}
                 noSlash
               />
             </Field>

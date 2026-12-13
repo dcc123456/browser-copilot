@@ -11,6 +11,7 @@
 
 import type { Workflow } from '../../lib/workflow/types'
 import { recordCheckpoint, resumePointOf } from '../../lib/workflow/checkpoints'
+import { seedDataColumnsIntoBag } from '../../lib/workflow/data-table'
 import {
   parameterPromptInputsOf,
   presetInputScope,
@@ -710,6 +711,10 @@ export async function executeWorkflow(
       effective.parameterValues,
     )
     variables = seedFromTrigger(effective.trigger, { ...presetInputs, ...(opts.variables ?? {}) })
+    // Automa registers workflow.dataColumns in the engine before the first block
+    // runs; the same here so a column defined in the Data table panel exists in
+    // `variables.dataTable` even when nothing has written to it yet.
+    seedDataColumnsIntoBag(variables, effective.dataColumns)
     // Generated-graph page hint: before the run starts, check whether the tab
     // it will drive is even the same origin as the page the graph was
     // generated on — the cheapest possible explanation for "first step says
