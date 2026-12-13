@@ -370,6 +370,47 @@ describe('workflow engine', () => {
     expect(result.outcome).toBe('failed')
     expect(steps.some((s) => s.includes('死循环'))).toBe(true)
   })
+
+  it('lets a while-loop run past the old 1000-iteration default cap', async () => {
+    let bodyCalls = 0
+    const wf = makeWorkflow(
+      [node('loop', 'while-loop', { code: 'vars.i < 1500' }), node('body', 'body')],
+      [edge('loop', 'body', 'output-1')],
+    )
+    const result = await runWorkflow(wf, {
+      variables: { i: 0 },
+      executors: {
+        body: async (_d, ctx) => {
+          bodyCalls += 1
+          ctx.variables['i'] = Number(ctx.variables['i']) + 1
+          return null
+        },
+      },
+    })
+    expect(result.outcome).toBe('ok')
+    expect(bodyCalls).toBe(1500)
+  })
+
+  it('honours a while-loop maxLoop iteration cap', async () => {
+    let bodyCalls = 0
+    const wf = makeWorkflow(
+      [node('loop', 'while-loop', { code: 'true', maxLoop: 5 }), node('body', 'body')],
+      [edge('loop', 'body', 'output-1')],
+    )
+    const steps: string[] = []
+    const result = await runWorkflow(wf, {
+      onStep: (_k, _id, text) => steps.push(text),
+      executors: {
+        body: async () => {
+          bodyCalls += 1
+          return null
+        },
+      },
+    })
+    expect(result.outcome).toBe('failed')
+    expect(steps.some((s) => s.includes('上限 5') && s.includes('死循环'))).toBe(true)
+    expect(bodyCalls).toBe(6)
+  })
 })
 
 describe('interpolate', () => {

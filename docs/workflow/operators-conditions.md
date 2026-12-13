@@ -100,6 +100,7 @@ Repeats the attached branch while its condition holds, testing the condition bef
 | Field                | Type           | Default | Notes                                                                                            |
 | -------------------- | -------------- | ------- | ------------------------------------------------------------------------------------------------ |
 | While loop condition | Condition tree | Unset   | OR groups of AND rows, built the same way as in **Conditions**. Evaluated before each iteration. |
+| Max iterations       | Number         | `0`     | `0` uses the built-in 50,000 cap; a positive value overrides it for this block.                  |
 
 ### Outputs
 
@@ -110,7 +111,7 @@ Repeats the attached branch while its condition holds, testing the condition bef
 
 - A false first check means zero iterations and the run continues on **end**.
 - Variable operands are read again before every iteration, so changes made by the loop body affect the next condition check.
-- The loop is capped at 1,000 iterations. After the 1,001st iteration the run fails with an iteration-limit error instead of spinning; the node is reported as failed and **end** is not followed.
+- The loop is capped at 50,000 iterations by default; the **Max iterations** field sets a different cap per block. Past the cap the run fails with an iteration-limit error instead of spinning; the node is reported as failed and **end** is not followed.
 - A node with no saved condition logs an error and runs zero iterations. The editor opens with one OR group of two empty rows, but they are only written to the node once you edit the tree — and empty compared with empty holds, so an unchanged default tree would loop until the cap. Fill in real operands.
 - **Stop loop** leaves through **end**. A loop breakpoint that only skips the current item still consumes one iteration against the cap, so a body that always skips cannot bypass the guard.
 - A failing body step ends the loop and the run without following **end**; see [errors and reliability](concepts.md#errors-retries-and-reliability).

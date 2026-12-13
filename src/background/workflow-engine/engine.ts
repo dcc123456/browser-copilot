@@ -391,8 +391,12 @@ export interface NodeConditionEvidence {
  */
 const MAX_SEGMENT_STEPS = 2000
 
-/** Guards a `while-loop` whose body never progresses toward a false condition. */
-const MAX_WHILE_ITERATIONS = 1000
+/**
+ * Default iteration cap for a `while-loop` whose body never progresses toward a
+ * false condition. A block can raise or lower it with its `maxLoop` param
+ * (0/absent = this default).
+ */
+const MAX_WHILE_ITERATIONS = 50_000
 
 /**
  * Branch blocks whose two ports are mutually exclusive paths. Their out-edges are
@@ -1901,6 +1905,8 @@ async function runCore(
         return false
       }
       if (startId === null) return endId
+      const cap = Math.floor(Number(params['maxLoop'] ?? 0))
+      const iterationCap = Number.isFinite(cap) && cap > 0 ? cap : MAX_WHILE_ITERATIONS
       let iterations = 0
       while (await test()) {
         if (signalToUse.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -1911,8 +1917,8 @@ async function runCore(
         // body that always breaks would bypass the dead-loop guard.
         iterations += 1
         if (seg.status === 'end') return endId
-        if (iterations > MAX_WHILE_ITERATIONS) {
-          const text = 'while-loop: 迭代超限，疑似死循环'
+        if (iterations > iterationCap) {
+          const text = `while-loop: 迭代超过上限 ${iterationCap}，疑似死循环`
           emit('error', loopNode.id, text)
           outcome = 'failed'
           error = text

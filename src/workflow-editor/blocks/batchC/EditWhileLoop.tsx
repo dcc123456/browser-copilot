@@ -12,9 +12,9 @@
 
 import type { EditFormProps } from '../EditForms'
 import { useEditorLocale } from '../../locale-context'
-import { Field, TextArea } from '../shared/Field'
+import { Field, NumberInput, TextArea } from '../shared/Field'
 import PopupField from '../shared/PopupField'
-import { str } from '../shared/InteractionBase'
+import { num, str } from '../shared/InteractionBase'
 import ConditionBuilder, {
   defaultWhileConditions,
   readGroups,
@@ -49,6 +49,17 @@ export default function EditWhileLoop({ data, onChange }: EditFormProps) {
       >
         <ConditionBuilder value={groups} onChange={(g) => onChange({ conditions: g })} />
       </PopupField>
+
+      <Field
+        label="Max iterations (0 for default 50000)"
+        title="Max number of iterations before the loop is stopped"
+      >
+        <NumberInput
+          value={num(data, 'maxLoop', 0)}
+          fallback={0}
+          onChange={(n) => onChange({ maxLoop: n })}
+        />
+      </Field>
 
       <p className="wf-form-note mt-2">
         {bt('Blocks connected to the fallback handle run when the condition is false.')}

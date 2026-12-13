@@ -94,7 +94,7 @@ Most operators have one output and continue to the next connected step. Extra po
 Loops expose the runtime variables listed above:
 
 - **[Repeat task](operators-conditions.md#operator-repeat-task)** repeats a body a fixed number of times.
-- **[While loop](operators-conditions.md#operator-while-loop)** repeats while its condition holds, up to 1,000 iterations.
+- **[While loop](operators-conditions.md#operator-while-loop)** repeats while its condition holds, up to 50,000 iterations by default.
 - **[Loop data](operators-conditions.md#operator-loop-data)** iterates a JSON array (`loopItem`, `loopIndex`).
 - **[Loop elements](operators-conditions.md#operator-loop-elements)** iterates page elements (`loopElementSelector`, `loopIndex`).
 - **[Loop breakpoint](operators-conditions.md#operator-loop-breakpoint)** stops the current loop and continues after it.

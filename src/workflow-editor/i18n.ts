@@ -1354,6 +1354,8 @@ const BLOCK_FORM_STRINGS = {
     'Loop ID': '循环 ID',
     'Loop through': '循环遍历',
     'Max data to loop (0 to disable)': '循环最大数据量（0 为不限）',
+    'Max iterations (0 for default 50000)': '最大迭代次数（0 为默认 50000）',
+    'Max number of iterations before the loop is stopped': '超过该迭代次数循环将被判为死循环并停止',
     'Max seconds wait for more elements': '等待更多元素的最长秒数',
     'Max seconds wait for the page to load': '等待页面加载的最长秒数',
     'Reverse loop order': '倒序循环',

@@ -94,7 +94,7 @@
 循环会提供上面列出的运行时变量：
 
 - **[重复任务](operators-conditions.zh-CN.md#operator-repeat-task)** 按固定次数重复循环体。
-- **[While 循环](operators-conditions.zh-CN.md#operator-while-loop)** 在条件成立时重复，最多 1,000 次。
+- **[While 循环](operators-conditions.zh-CN.md#operator-while-loop)** 在条件成立时重复，默认最多 50,000 次。
 - **[循环数据](operators-conditions.zh-CN.md#operator-loop-data)** 遍历 JSON 数组（`loopItem`、`loopIndex`）。
 - **[循环元素](operators-conditions.zh-CN.md#operator-loop-elements)** 遍历页面元素（`loopElementSelector`、`loopIndex`）。
 - **[循环断点](operators-conditions.zh-CN.md#operator-loop-breakpoint)** 结束当前循环，继续执行循环之后的步骤。

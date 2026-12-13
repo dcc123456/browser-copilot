@@ -728,6 +728,15 @@
                       Evaluated before each iteration.
                     </td>
                   </tr>
+                  <tr>
+                    <td>Max iterations</td>
+                    <td>Number</td>
+                    <td><code>0</code></td>
+                    <td>
+                      <code>0</code> uses the built-in 50,000 cap; a positive value overrides it for
+                      this block.
+                    </td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -751,9 +760,10 @@
                 body affect the next condition check.
               </li>
               <li>
-                The loop is capped at 1,000 iterations. After the 1,001st iteration the run fails
-                with an iteration-limit error instead of spinning; the node is reported as failed
-                and <strong>end</strong> is not followed.
+                The loop is capped at 50,000 iterations by default; the
+                <strong>Max iterations</strong> field sets a different cap per block. Past the cap
+                the run fails with an iteration-limit error instead of spinning; the node is
+                reported as failed and <strong>end</strong> is not followed.
               </li>
               <li>
                 A node with no saved condition logs an error and runs zero iterations. The editor

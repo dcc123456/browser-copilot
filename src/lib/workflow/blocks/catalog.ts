@@ -959,10 +959,12 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
     outputs: 2,
     allowedInputs: true,
     maxConnection: 1,
+    refDataKeys: ['maxLoop'],
     data: {
       disableBlock: false,
       description: '',
       conditions: null,
+      maxLoop: 0,
     },
     cloud: false,
   },
