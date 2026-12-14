@@ -179,6 +179,21 @@ const DEFAULT_SETTINGS: WorkflowSettings = {
 type FlowNode = Node<BlockNodeData>
 
 /**
+ * The same block again, offset next to its source: a fresh id, its own copy of the
+ * parameters (two blocks of the same type must not share one object), unselected so
+ * the current selection stays put.
+ */
+function flowNodeCopy(src: FlowNode, id: string): FlowNode {
+  return {
+    ...src,
+    id,
+    position: { x: src.position.x + 40, y: src.position.y + 40 },
+    selected: false,
+    data: { ...src.data, blockData: { ...structuredClone(src.data.blockData) } },
+  }
+}
+
+/**
  * Whether Ctrl/Cmd+C belongs to the browser instead of the block clipboard.
  *
  * The keystroke is the user's only way to say "copy these blocks", so it is taken
@@ -866,40 +881,20 @@ export default function EditorApp() {
     [pushHistory, toast, t],
   )
 
-  const duplicateNode = useCallback(
-    (id: string) => {
-      pushHistory()
-      setNodes((nds) => {
-        const src = nds.find((n) => n.id === id)
-        if (!src) return nds
-        const copy: FlowNode = {
-          ...src,
-          id: newId(),
-          position: { x: src.position.x + 40, y: src.position.y + 40 },
-          selected: false,
-          data: {
-            ...src.data,
-            blockData: { ...structuredClone(src.data.blockData) },
-          },
-        }
-        toast.show(t('nodeDuplicated'), 'ok')
-        return [...nds, copy]
-      })
-    },
-    [pushHistory, toast, t],
-  )
-
   /**
-   * Put the hovered node — or the whole selection, for Ctrl/Cmd+C — on the
-   * editor's shared block clipboard.
+   * The node toolbar's single copy button: the block goes on the shared block
+   * clipboard AND a copy lands next to its source in THIS panel, so the ordinary
+   * "make me another one" needs no keystroke while another editor window can still
+   * Ctrl+V it. `pasteHere` is false for Ctrl/Cmd+C and for the toolbar button that
+   * copies a whole multi-selection — those stay pure copies.
    *
-   * The carrier is chrome.storage, not memory: every editor is its own popup
-   * window, so an in-panel clipboard would be exactly as wide as the panel.
-   * Only connections that live entirely inside the copy travel with it, so a
-   * chain pasted in another window is still a chain (see flow/node-clipboard).
+   * The carrier is chrome.storage, not memory: every editor is its own popup window,
+   * so an in-panel clipboard would be exactly as wide as the panel. Only connections
+   * that live entirely inside the copy travel with it, so a chain pasted in another
+   * window is still a chain (see flow/node-clipboard).
    */
   const copyNode = useCallback(
-    async (id?: string): Promise<void> => {
+    async (id?: string, pasteHere = false): Promise<void> => {
       const picked = id ? nodes.filter((n) => n.id === id) : nodes.filter((n) => n.selected)
       if (picked.length === 0) return
       const pickedIds = new Set(picked.map((n) => n.id))
@@ -918,6 +913,17 @@ export default function EditorApp() {
         toast.show(`${t('nodeCopyFailed')}: ${msg}`, 'error')
         return
       }
+      // Only a single block is pasted in place; a multi-selection copy stays a copy.
+      const source = picked.length === 1 ? picked[0] : undefined
+      if (pasteHere && source) {
+        pushHistory()
+        setNodes((nds) => [
+          ...nds,
+          flowNodeCopy(nds.find((n) => n.id === source.id) ?? source, newId()),
+        ])
+        toast.show(t('nodeCopiedHere'), 'ok')
+        return
+      }
       toast.show(
         picked.length > 1
           ? t('nodeCopiedMany').replace('{count}', String(picked.length))
@@ -925,7 +931,7 @@ export default function EditorApp() {
         'ok',
       )
     },
-    [nodes, edges, toast, t],
+    [nodes, edges, pushHistory, setNodes, toast, t],
   )
 
   /**
@@ -1395,8 +1401,8 @@ export default function EditorApp() {
   const nodeActions = useMemo(
     () => ({
       onDelete: deleteNode,
-      onDuplicate: duplicateNode,
-      onCopy: (id: string) => void copyNode(id),
+      // One button does both halves: a copy appears here, the clipboard carries it out.
+      onCopy: (id: string) => void copyNode(id, true),
       onSettings: openNodeSettings,
       onEdit: openNodeEditor,
       onToggleDisable: toggleNodeDisabled,
@@ -1406,7 +1412,6 @@ export default function EditorApp() {
     }),
     [
       deleteNode,
-      duplicateNode,
       copyNode,
       openNodeSettings,
       openNodeEditor,

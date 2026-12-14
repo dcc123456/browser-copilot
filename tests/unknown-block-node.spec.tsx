@@ -62,7 +62,6 @@ describe('unknown block placeholder card', () => {
       ...UNKNOWN_NODE_DATA,
       actions: {
         onDelete: () => calls.push('delete'),
-        onDuplicate: () => calls.push('duplicate'),
         onSettings: () => calls.push('settings'),
         onEdit: () => calls.push('edit'),
         onToggleDisable: () => calls.push('disable'),
@@ -71,7 +70,7 @@ describe('unknown block placeholder card', () => {
       },
     })
     expect(html).toContain('Delete block')
-    expect(html).toContain('Duplicate block')
+    expect(html).toContain('Copy block — pastes one here')
     expect(html).not.toContain('Block settings')
     expect(html).not.toContain('Edit block')
     expect(html).not.toContain('Run workflow from here')

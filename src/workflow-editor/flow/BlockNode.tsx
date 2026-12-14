@@ -16,7 +16,6 @@ import {
   Circle,
   CirclePlay,
   ClipboardCopy,
-  Copy,
   Info,
   Pencil,
   Play,
@@ -41,9 +40,9 @@ import { useEditorLocale } from '../locale-context'
 /** Callbacks the editor injects so the node's hover toolbar can act on it. */
 export interface BlockNodeActions extends Record<string, unknown> {
   onDelete: (id: string) => void
-  onDuplicate: (id: string) => void
-  /** Copies the block (or selection) to the editor-wide block clipboard, which
-   *  another editor window can paste — see flow/node-clipboard. */
+  /** The node's single copy button: pastes a copy next to the block in THIS panel
+   *  and puts it on the editor-wide block clipboard, which another editor window can
+   *  paste — see flow/node-clipboard. */
   onCopy: (id: string) => void
   onSettings: (id: string) => void
   onEdit: (id: string) => void
@@ -112,7 +111,7 @@ export function NodeToolbar({
   runnable?: boolean
   /**
    * False for a node whose block this build cannot resolve: there is nothing to
-   * edit, toggle or run from it, so it keeps only delete/duplicate instead of
+   * edit, toggle or run from it, so it keeps only delete/copy instead of
    * offering buttons that open an empty panel.
    */
   editable?: boolean
@@ -129,10 +128,8 @@ export function NodeToolbar({
       <button type="button" title={t('nodeDelete')} onClick={stop(actions.onDelete)}>
         <Trash2 size={14} />
       </button>
-      <button type="button" title={t('nodeDuplicate')} onClick={stop(actions.onDuplicate)}>
-        <Copy size={14} />
-      </button>
-      {/* Shares the block with every OTHER editor window, unlike duplicate above. */}
+      {/* One copy button for both halves: it pastes a copy next to the block HERE and
+          puts it on the clipboard that every other editor window pastes from. */}
       <button type="button" title={t('nodeCopy')} onClick={stop(actions.onCopy)}>
         <ClipboardCopy size={14} />
       </button>

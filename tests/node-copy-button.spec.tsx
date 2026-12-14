@@ -1,7 +1,8 @@
 /**
- * Copying a block out of the canvas: every node kind gets the toolbar button
- * that puts it on the editor-wide block clipboard, because the point of the copy
- * is that ANOTHER editor window can paste it (see flow/node-clipboard).
+ * The copy button on a node: exactly one per node kind, because a second one is
+ * indistinguishable from the first (the toolbar used to carry 「复制算子」 twice).
+ * That single button pastes a copy next to the block in THIS panel and puts it on
+ * the editor-wide block clipboard, so another window can paste it too.
  *
  * See specs/2026-12-12-node-clipboard-design.md.
  */
@@ -24,7 +25,6 @@ const copyTitle = EDITOR_STRINGS.en.nodeCopy
 
 const actions = {
   onDelete: () => {},
-  onDuplicate: () => {},
   onCopy: () => {},
   onSettings: () => {},
   onEdit: () => {},
@@ -86,6 +86,19 @@ describe('the copy-to-clipboard toolbar button', () => {
       } as never),
     )
     expect(html).toContain(`title="${copyTitle}"`)
+  })
+
+  it('is the only copy button on the node', () => {
+    // Two buttons titled 复制算子 was the old state: one duplicated in place, the other
+    // only shared, and nothing on the canvas said which was which.
+    const html = card(
+      createElement(BlockNode, {
+        id: 'n1',
+        data: { block: blockEntry('get-text'), blockData: {}, actions },
+        selected: false,
+      } as never),
+    )
+    expect(html.match(new RegExp(`title="${copyTitle}"`, 'g'))).toHaveLength(1)
   })
 
   it('is on a note, which has its own toolbar', () => {

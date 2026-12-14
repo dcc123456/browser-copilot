@@ -23,7 +23,6 @@ import type { BlockCatalogEntry } from '../src/lib/workflow/blocks/types'
 
 const actions = {
   onDelete: () => {},
-  onDuplicate: () => {},
   onSettings: () => {},
   onEdit: () => {},
   onToggleDisable: () => {},
