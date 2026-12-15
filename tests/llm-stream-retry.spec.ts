@@ -1,8 +1,10 @@
 /**
  * Tests for the caller-owned retry/continuation path in `streamCompletion`
  * (`lib/llm`): a stream that dies before any text resends the same request, a
- * stream that dies after text resumes from the partial answer, tool-call
- * fragments are never resumed, the idle watchdog cuts only silence (never a
+ * stream that dies after text resumes from the partial answer, a cut during a
+ * tool call is retried with the incomplete fragments discarded (and the
+ * continuation asks for the complete call), `initialDelivered` resumes text an
+ * earlier call already showed, the idle watchdog cuts only silence (never a
  * long reply that keeps talking), and the default (no policy) behavior stays
  * terminal after the body was consumed.
  *
@@ -189,18 +191,61 @@ describe('streamCompletion continuation retry', () => {
     expect(retries[0]).toMatchObject({ retry: 1, retries: 3, continuing: true })
   })
 
-  it('does not retry after a tool call was announced', async () => {
+  it('resumes from streamed text and asks for the interrupted tool call again', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
-        streamResponse([toolFrame('click')], { failAfter: new TypeError('cut') }),
+        streamResponse([textFrame('Let me '), toolFrame('click', '{"a"')], {
+          failAfter: new TypeError('cut'),
+        }),
       )
+      .mockResolvedValueOnce(streamResponse([toolFrame('click', '{"a":1}'), DONE]))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(
-      streamCompletion({ ...request, retry: { retries: 3, delayMs: 0 } }),
-    ).rejects.toBeInstanceOf(LlmError)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const deltas: string[] = []
+    const result = await streamCompletion(
+      { ...request, retry: { retries: 3, delayMs: 0 } },
+      { onText: (delta) => deltas.push(delta) },
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const messages = sentBody(fetchMock, 1).messages as Array<Record<string, unknown>>
+    expect(messages).toHaveLength(3)
+    expect(messages[1]).toEqual({ role: 'assistant', content: 'Let me ' })
+    const continuePrompt = String(messages[2]?.content)
+    expect(continuePrompt).toContain('Continue')
+    expect(continuePrompt).toContain('tool call')
+    expect(continuePrompt).toContain('complete arguments')
+    // Only the fresh attempt's tool call survives; the cut fragments are gone.
+    expect(result.content).toBe('Let me ')
+    expect(result.toolCalls).toHaveLength(1)
+    expect(result.toolCalls[0]?.function.arguments).toBe('{"a":1}')
+    expect(deltas.join('')).toBe('Let me ')
+  })
+
+  it('retries after tool-call fragments were announced, discarding them and resending', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        streamResponse([toolFrame('click', '{"a"')], { failAfter: new TypeError('cut') }),
+      )
+      .mockResolvedValueOnce(streamResponse([toolFrame('click', '{"a":1}'), DONE]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const retries: StreamRetryInfo[] = []
+    const result = await streamCompletion(
+      { ...request, retry: { retries: 3, delayMs: 0 } },
+      { onRetry: (info) => retries.push(info) },
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    // No text reached the user, so the request is replayed as-is: the partial
+    // call is not carried into the continuation.
+    expect(sentBody(fetchMock, 1).messages).toEqual([{ role: 'user', content: 'hi' }])
+    expect(result.toolCalls).toHaveLength(1)
+    expect(result.toolCalls[0]?.function.arguments).toBe('{"a":1}')
+    expect(retries).toHaveLength(1)
+    expect(retries[0]).toMatchObject({ retry: 1, retries: 3, continuing: false })
   })
 
   it('continues when the provider reports an error frame mid-stream', async () => {
@@ -230,6 +275,29 @@ describe('streamCompletion continuation retry', () => {
     const messages = sentBody(fetchMock, 1).messages as Array<Record<string, unknown>>
     expect(messages[1]).toEqual({ role: 'assistant', content: 'first ' })
     expect(result.content).toBe('first second')
+  })
+
+  it('treats a clean close after only tool-call fragments as a cut stream', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(streamResponse([toolFrame('abandoned', '{"x"')]))
+      .mockResolvedValueOnce(streamResponse([toolFrame('click', '{"a":1}'), DONE]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const retries: StreamRetryInfo[] = []
+    const result = await streamCompletion(
+      { ...request, retry: { retries: 3, delayMs: 0 } },
+      { onRetry: (info) => retries.push(info) },
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(sentBody(fetchMock, 1).messages).toEqual([{ role: 'user', content: 'hi' }])
+    expect(retries).toHaveLength(1)
+    expect(retries[0]).toMatchObject({ retry: 1, retries: 3, continuing: false })
+    // The abandoned fragment is not part of the returned call.
+    expect(result.toolCalls).toHaveLength(1)
+    expect(result.toolCalls[0]?.function.name).toBe('click')
+    expect(result.toolCalls[0]?.function.arguments).toBe('{"a":1}')
   })
 
   it('does not treat [DONE]-without-finish_reason or a finish_reason as truncation', async () => {
@@ -328,6 +396,86 @@ describe('streamCompletion continuation retry', () => {
 
     expect((error as Error).name).toBe('AbortError')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('streamCompletion initialDelivered', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('resumes from initialDelivered on the first attempt and only emits new deltas', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(streamResponse([textFrame('world'), DONE]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const deltas: string[] = []
+    const result = await streamCompletion(
+      { ...request, initialDelivered: 'Hello ' },
+      { onText: (delta) => deltas.push(delta) },
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const messages = sentBody(fetchMock, 0).messages as Array<Record<string, unknown>>
+    expect(messages).toHaveLength(3)
+    expect(messages[1]).toEqual({ role: 'assistant', content: 'Hello ' })
+    expect(String(messages[2]?.content)).toContain('Continue')
+    // The prefix was already shown by the earlier call and must not be replayed.
+    expect(result.content).toBe('Hello world')
+    expect(deltas).toEqual(['world'])
+  })
+
+  it('carries initialDelivered through a mid-stream retry without duplicating it', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        streamResponse([textFrame(' more')], { failAfter: new TypeError('cut') }),
+      )
+      .mockResolvedValueOnce(streamResponse([textFrame(' done'), DONE]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const deltas: string[] = []
+    const result = await streamCompletion(
+      { ...request, initialDelivered: 'Hello', retry: { retries: 3, delayMs: 0 } },
+      { onText: (delta) => deltas.push(delta) },
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect((sentBody(fetchMock, 0).messages as Array<Record<string, unknown>>)[1]).toEqual({
+      role: 'assistant',
+      content: 'Hello',
+    })
+    expect((sentBody(fetchMock, 1).messages as Array<Record<string, unknown>>)[1]).toEqual({
+      role: 'assistant',
+      content: 'Hello more',
+    })
+    expect(result.content).toBe('Hello more done')
+    expect(deltas.join('')).toBe(' more done')
+  })
+
+  it('resumes from initialDelivered when the first attempt cuts during a tool call', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        streamResponse([textFrame(' more'), toolFrame('click', '{"a"')], {
+          failAfter: new TypeError('cut'),
+        }),
+      )
+      .mockResolvedValueOnce(streamResponse([toolFrame('click', '{"a":1}'), DONE]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await streamCompletion({
+      ...request,
+      initialDelivered: 'Hello',
+      retry: { retries: 3, delayMs: 0 },
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const messages = sentBody(fetchMock, 1).messages as Array<Record<string, unknown>>
+    expect(messages[1]).toEqual({ role: 'assistant', content: 'Hello more' })
+    expect(String(messages[2]?.content)).toContain('complete arguments')
+    expect(result.content).toBe('Hello more')
+    expect(result.toolCalls[0]?.function.arguments).toBe('{"a":1}')
   })
 })
 

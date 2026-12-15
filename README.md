@@ -257,6 +257,12 @@ Korean IME, the first Enter confirms the candidate and the second sends).
   skill to your input or selection.
 - The model picker beside Send switches the active model for the next reply
   without opening Settings.
+- A dropped connection or an unreachable endpoint does not end the chat: the
+  turn reconnects and keeps retrying (including resuming a half-written reply
+  or an interrupted tool call) until the model answers or you press Stop. If
+  the endpoint rejects a request parameter — thinking, temperature / max
+  tokens, or tool definitions — the agent drops it and retries; if the current
+  model is unavailable it switches to another model saved on the same provider.
 
 Replies render as Markdown. You can close the panel at any time; the answer
 keeps running in the background, and reopening it catches you up — the steps run

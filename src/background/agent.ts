@@ -45,6 +45,7 @@ import {
 } from '../lib/context-compact'
 import type { TokenAttribution } from '../lib/token-ledger'
 import { createSessionSummaryFilter } from '../lib/chat-output'
+import { sleepWithSignal } from '../lib/sleep'
 import { turnAttribution } from './token-accounting'
 import {
   isOperatorTool,
@@ -5617,6 +5618,18 @@ export async function compactConversationOnRequest(
   })
 }
 
+/**
+ * Wait schedule for a panel turn whose model request failed in transit. The
+ * transport already spent its own 10×5s reconnect budget before the agent sees
+ * the failure; this is the "keep the conversation alive" wait on top of it,
+ * capped at 30s and repeated until the request succeeds or the user stops.
+ */
+const PANEL_RETRY_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000] as const
+
+function panelRetryBackoffMs(attempt: number): number {
+  return PANEL_RETRY_BACKOFF_MS[Math.min(attempt, PANEL_RETRY_BACKOFF_MS.length - 1)] ?? 30_000
+}
+
 export async function runAgentTurn(
   history: WireMessage[],
   deps: AgentDeps,
@@ -5840,6 +5853,31 @@ export async function runAgentTurn(
     continuing: messages.chatContinuingTruncated,
     stillTruncated: messages.chatReplyStillTruncated,
   }
+  // Same aliasing rule for the panel's model-call recovery status lines.
+  const recoveryText = {
+    retrying: messages.chatModelRetrying,
+    dropThinking: messages.chatModelDropThinking,
+    dropSampling: messages.chatModelDropSampling,
+    dropTools: messages.chatModelDropTools,
+    switching: messages.chatModelSwitching,
+  }
+
+  // Interactive panel turns recover from a failed model request instead of
+  // ending the conversation. `takeInterjections` exists only on the panel's
+  // supplement channel, and a sub-agent never has one, so together they mean
+  // "top-level chat turn"; unattended callers keep the fail-fast path.
+  const isPanelRecoveryTurn = deps.takeInterjections !== undefined && !deps.subAgent
+
+  // What a panel turn had to give up to get an answer: a request parameter the
+  // model rejected or a model that turned out unavailable. Kept for the whole
+  // turn so later rounds (and later retries in this round) never resend it.
+  const recoveryState = {
+    model: provider.model,
+    triedModels: new Set<string>([provider.model]),
+    droppedThinking: false,
+    droppedSampling: false,
+    droppedTools: false,
+  }
 
   // Filter the advertised tools per round (see advertiseTools): the core set
   // plus any on-demand group the model has loaded so far this conversation.
@@ -5933,102 +5971,231 @@ export async function runAgentTurn(
     // A model occasionally appends a session-summary `<details>` block to its
     // answer. It must not reach the panel, and — because this same text becomes
     // history — it must not teach the next round to imitate it either.
-    const summaryFilter = createSessionSummaryFilter()
+    let summaryFilter = createSessionSummaryFilter()
     let replyText = ''
 
-    const result = await streamModel(
-      provider,
-      {
-        providerLabel: provider.label,
-        attribution: turnUsageAttribution,
-        messages: requestMessages,
-        ...(roundTools && roundTools.length > 0 ? { tools: roundTools } : {}),
-        // A mid-reply connection loss reconnects instead of ending the turn;
-        // an already-started answer is continued, never replayed.
-        retry,
-        // "Stopped half-way with no message" is usually the provider's output
-        // cap, not a dropped socket: ask for the rest instead of returning
-        // half an answer.
-        continueOnLength: 3,
-        // And bound the silence, so a proxy that dies without closing the
-        // connection is cut and retried rather than hanging the turn forever
-        // (same 120s gap as the editor assistant).
-        idleTimeoutMs: 120_000,
-        ...(provider.headers ? { headers: provider.headers } : {}),
-        ...(typeof provider.temperature === 'number' ? { temperature: provider.temperature } : {}),
-        ...(typeof provider.maxTokens === 'number' ? { maxTokens: provider.maxTokens } : {}),
-        ...(provider.thinkingEffort ? { thinking: provider.thinkingEffort } : {}),
-        ...(deps.signal ? { signal: deps.signal } : {}),
-      },
-      {
-        onText: (delta) => {
-          if (!announced) {
-            announced = true
-            deps.send({ type: 'phase', phase: 'responding' })
-          }
-          const visible = summaryFilter.push(delta)
-          if (visible.length === 0) return
-          replyText += visible
-          deps.send({ type: 'delta', text: visible })
+    // One request attempt. Panel recovery calls it again with `replyText`,
+    // `announced` and `summaryFilter` still in place, so a retried reply reads
+    // as one continuous answer; every other caller runs it exactly once.
+    const attempt = async (): Promise<{ result: StreamResult; replyText: string }> => {
+      const result = await streamModel(
+        recoveryState.model === provider.model
+          ? provider
+          : { ...provider, model: recoveryState.model },
+        {
+          providerLabel: provider.label,
+          attribution: turnUsageAttribution,
+          messages: requestMessages,
+          ...(roundTools && roundTools.length > 0 && !recoveryState.droppedTools
+            ? { tools: roundTools }
+            : {}),
+          // A mid-reply connection loss reconnects instead of ending the turn;
+          // an already-started answer is continued, never replayed.
+          retry,
+          // "Stopped half-way with no message" is usually the provider's output
+          // cap, not a dropped socket: ask for the rest instead of returning
+          // half an answer.
+          continueOnLength: 3,
+          // And bound the silence, so a proxy that dies without closing the
+          // connection is cut and retried rather than hanging the turn forever
+          // (same 120s gap as the editor assistant).
+          idleTimeoutMs: 120_000,
+          ...(provider.headers ? { headers: provider.headers } : {}),
+          ...(!recoveryState.droppedSampling && typeof provider.temperature === 'number'
+            ? { temperature: provider.temperature }
+            : {}),
+          ...(!recoveryState.droppedSampling && typeof provider.maxTokens === 'number'
+            ? { maxTokens: provider.maxTokens }
+            : {}),
+          ...(!recoveryState.droppedThinking && provider.thinkingEffort
+            ? { thinking: provider.thinkingEffort }
+            : {}),
+          ...(deps.signal ? { signal: deps.signal } : {}),
+          // A retry after visible text was already streamed continues from it,
+          // so the reply is neither duplicated nor restarted.
+          ...(replyText.length > 0 ? { initialDelivered: replyText } : {}),
         },
-        onRetry: (info) => {
-          deps.send({
-            type: 'status',
-            text: reconnectingText({
-              retry: info.retry,
-              retries: info.retries,
-              seconds: Math.round(info.delayMs / 1000),
-              continuing: info.continuing,
-            }),
-          })
+        {
+          onText: (delta) => {
+            if (!announced) {
+              announced = true
+              deps.send({ type: 'phase', phase: 'responding' })
+            }
+            const visible = summaryFilter.push(delta)
+            if (visible.length === 0) return
+            replyText += visible
+            deps.send({ type: 'delta', text: visible })
+          },
+          onRetry: (info) => {
+            deps.send({
+              type: 'status',
+              text: reconnectingText({
+                retry: info.retry,
+                retries: info.retries,
+                seconds: Math.round(info.delayMs / 1000),
+                continuing: info.continuing,
+              }),
+            })
+          },
+          // Chain-of-thought streamed separately: relay it so the panel can
+          // paint a live reasoning block, but never touch the phase — the
+          // model is still thinking, not responding.
+          onReasoning: (delta) => deps.send({ type: 'thinking', text: delta }),
+          // The answer ran into the provider's output cap: say so, then let the
+          // continuation stream more text instead of ending the turn half-way.
+          onContinue: (info) => {
+            deps.send({
+              type: 'status',
+              text: truncationText.continuing({
+                continuation: info.continuation,
+                continuations: info.continuations,
+              }),
+            })
+          },
+          onUsage: (usage) => {
+            totalUsage.inputTokens += usage.inputTokens
+            totalUsage.outputTokens += usage.outputTokens
+            totalUsage.cachedInputTokens += usage.cachedInputTokens ?? 0
+            totalUsage.reasoningTokens += usage.reasoningTokens ?? 0
+            totalUsage.totalTokens += usage.totalTokens
+            // Push the running turn total as soon as this request reports it,
+            // so the panel's token bar updates per model request instead of
+            // only when the whole turn finishes. Cumulative snapshot — the
+            // panel adds the delta against the last value it applied.
+            deps.send({ type: 'usage', usage: { ...totalUsage } })
+          },
         },
-        // Chain-of-thought streamed separately: relay it so the panel can
-        // paint a live reasoning block, but never touch the phase — the
-        // model is still thinking, not responding.
-        onReasoning: (delta) => deps.send({ type: 'thinking', text: delta }),
-        // The answer ran into the provider's output cap: say so, then let the
-        // continuation stream more text instead of ending the turn half-way.
-        onContinue: (info) => {
-          deps.send({
-            type: 'status',
-            text: truncationText.continuing({
-              continuation: info.continuation,
-              continuations: info.continuations,
-            }),
-          })
-        },
-        onUsage: (usage) => {
-          totalUsage.inputTokens += usage.inputTokens
-          totalUsage.outputTokens += usage.outputTokens
-          totalUsage.cachedInputTokens += usage.cachedInputTokens ?? 0
-          totalUsage.reasoningTokens += usage.reasoningTokens ?? 0
-          totalUsage.totalTokens += usage.totalTokens
-          // Push the running turn total as soon as this request reports it,
-          // so the panel's token bar updates per model request instead of
-          // only when the whole turn finishes. Cumulative snapshot — the
-          // panel adds the delta against the last value it applied.
-          deps.send({ type: 'usage', usage: { ...totalUsage } })
-        },
-      },
-    )
+      )
 
-    // A transport that produced no deltas (an embedded/non-streaming caller or
-    // a mocked one) still has an answer in `result.content`; derive the reply
-    // from it so the transcript is not silently emptied. Real streams always
-    // arrive through `onText`, and only those are streamed to the panel.
-    if (!announced && result.content.length > 0) {
-      replyText += summaryFilter.push(result.content)
+      // A transport that produced no deltas (an embedded/non-streaming caller or
+      // a mocked one) still has an answer in `result.content`; derive the reply
+      // from it so the transcript is not silently emptied. Real streams always
+      // arrive through `onText`, and only those are streamed to the panel.
+      if (!announced && result.content.length > 0) {
+        replyText += summaryFilter.push(result.content)
+      }
+      // Release any tail the filter held back while it watched for the start of
+      // a `<details>` block (e.g. an answer that simply ends with a lone `<`).
+      const heldTail = summaryFilter.end()
+      if (heldTail.length > 0) {
+        replyText += heldTail
+        // A transport that never streamed a delta showed the panel nothing, so
+        // there is nothing to release there either.
+        if (announced) deps.send({ type: 'delta', text: heldTail })
+      }
+      return { result, replyText }
     }
-    // Release any tail the filter held back while it watched for the start of
-    // a `<details>` block (e.g. an answer that simply ends with a lone `<`).
-    const heldTail = summaryFilter.end()
-    if (heldTail.length > 0) {
-      replyText += heldTail
-      // A transport that never streamed a delta showed the panel nothing, so
-      // there is nothing to release there either.
-      if (announced) deps.send({ type: 'delta', text: heldTail })
+
+    // Non-panel callers keep the fail-fast path: one attempt, errors propagate.
+    if (!isPanelRecoveryTurn) return attempt()
+
+    // The next step down the fixed ladder a rejected request parameter falls
+    // through: thinking → sampling → tools. Each drop is remembered in
+    // `recoveryState` so later rounds do not resend it. Undefined when the
+    // request already carries none of them.
+    const dropNextRejectedComponent = (): 'thinking' | 'sampling' | 'tools' | undefined => {
+      if (!recoveryState.droppedThinking && provider.thinkingEffort) {
+        recoveryState.droppedThinking = true
+        return 'thinking'
+      }
+      if (
+        !recoveryState.droppedSampling &&
+        (typeof provider.temperature === 'number' || typeof provider.maxTokens === 'number')
+      ) {
+        recoveryState.droppedSampling = true
+        return 'sampling'
+      }
+      if (!recoveryState.droppedTools && roundTools && roundTools.length > 0) {
+        recoveryState.droppedTools = true
+        return 'tools'
+      }
+      return undefined
     }
-    return { result, replyText }
+
+    // Text the summary filter had held back was never shown and is not in
+    // `replyText`; the next attempt regenerates it from `initialDelivered`, so
+    // the filter must not carry its half-decided state across attempts.
+    const resetForRetry = (): void => {
+      if (replyText.length === 0) announced = false
+      summaryFilter = createSessionSummaryFilter()
+    }
+
+    let transientAttempt = 0
+    for (;;) {
+      try {
+        return await attempt()
+      } catch (error) {
+        // A stop or any non-LLM failure (including AbortError) keeps its
+        // existing path; only a model-call rejection is recovered here.
+        if ((error as Error | undefined)?.name === 'AbortError') throw error
+        if (!(error instanceof LlmError)) throw error
+        // A stop that raced the failure wins: never wait or resend after it,
+        // and report the cancellation (not the failure) to the cancel path.
+        if (deps.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+
+        // A missing model is replaced by the next model the user already added
+        // to this provider, never by another provider (billing/privacy stay
+        // the user's call).
+        if (error.code === 'model-unavailable' || error.status === 404) {
+          const nextModel = provider.models?.find(
+            (candidate) => !recoveryState.triedModels.has(candidate),
+          )
+          if (nextModel === undefined) throw error
+          recoveryState.triedModels.add(nextModel)
+          recoveryState.model = nextModel
+          deps.send({ type: 'status', text: recoveryText.switching({ model: nextModel }) })
+          resetForRetry()
+          continue
+        }
+
+        // A context-length 400 is a size problem, not a rejected parameter:
+        // leave it unchanged for the round loop's reactive compaction.
+        const isContextLength =
+          error.status === 400 &&
+          error.code !== 'unsupported-thinking' &&
+          inputLimitFromError(error.message) !== undefined
+        if (isContextLength) throw error
+
+        if (error.code === 'unsupported-thinking' || error.status === 400 || error.status === 422) {
+          const dropped = dropNextRejectedComponent()
+          if (dropped === undefined) throw error
+          deps.send({
+            type: 'status',
+            text:
+              dropped === 'thinking'
+                ? recoveryText.dropThinking
+                : dropped === 'sampling'
+                  ? recoveryText.dropSampling
+                  : recoveryText.dropTools,
+          })
+          resetForRetry()
+          continue
+        }
+
+        // A transient failure (network / timeout / 429 / 5xx / cut stream) is
+        // not the end of the conversation: wait, tell the user, and ask again
+        // until it succeeds or the user stops. The transport's own 10×5s budget
+        // is already spent by the time an error reaches this level.
+        if (error.transient) {
+          const waitMs = panelRetryBackoffMs(transientAttempt)
+          transientAttempt += 1
+          deps.send({
+            type: 'status',
+            text: recoveryText.retrying({
+              seconds: Math.round(waitMs / 1000),
+              attempt: transientAttempt,
+            }),
+          })
+          await sleepWithSignal(waitMs, deps.signal)
+          resetForRetry()
+          continue
+        }
+
+        // 401 / 402 / 403 and everything else: the existing error path ends
+        // the turn with the provider's message.
+        throw error
+      }
+    }
   }
 
   // Interactive chat has no round limit: long tasks loop until the model

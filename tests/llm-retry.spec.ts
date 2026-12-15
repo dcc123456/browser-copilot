@@ -16,8 +16,8 @@ function sseResponse(text = 'hi'): Response {
 }
 
 /** A non-2xx response with a provider-style error body. */
-function errorResponse(status: number): Response {
-  return new Response(JSON.stringify({ error: { message: 'boom' } }), { status })
+function errorResponse(status: number, message = 'boom'): Response {
+  return new Response(JSON.stringify({ error: { message } }), { status })
 }
 
 const request = {
@@ -94,5 +94,72 @@ describe('streamCompletion transient retry', () => {
       (error: unknown) => (error as Error)?.name === 'AbortError',
     )
     expect(fetchMock).toHaveBeenCalledTimes(0)
+  })
+})
+
+describe('streamCompletion HTTP failure codes', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('marks a 404 as model-unavailable and does not retry it', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse(404))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(streamCompletion(request)).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof LlmError && error.code === 'model-unavailable' && error.status === 404,
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [400, 'Model not exist.'],
+    [400, "The model 'gpt-foo' does not exist or you do not have access to it."],
+    [422, "Unknown model 'm'."],
+    [400, "Unsupported model 'm'."],
+    [400, 'Not found the model kimi-xxx or Permission denied'],
+  ] as const)(
+    'marks a %i model-missing detail as model-unavailable: %s',
+    async (status, detail) => {
+      const fetchMock = vi.fn().mockResolvedValue(errorResponse(status, detail))
+      vi.stubGlobal('fetch', fetchMock)
+
+      await expect(streamCompletion(request)).rejects.toSatisfy(
+        (error: unknown) =>
+          error instanceof LlmError &&
+          error.code === 'model-unavailable' &&
+          error.status === status,
+      )
+    },
+  )
+
+  it.each([
+    'This model does not support tools.',
+    'invalid temperature for this model',
+    'The model maximum context length is 128000 tokens.',
+    'Invalid model parameter: temperature',
+  ])('leaves a parameter or capability rejection unflagged: %s', async (detail) => {
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse(400, detail))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(streamCompletion(request)).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof LlmError && error.status === 400 && error.code === undefined,
+    )
+  })
+
+  it('keeps unsupported-thinking when the wording mentions the model too', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        errorResponse(400, "Invalid model parameter: 'reasoning_effort' is not supported."),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(streamCompletion({ ...request, thinking: 'high' })).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof LlmError && error.code === 'unsupported-thinking' && error.status === 400,
+    )
   })
 })

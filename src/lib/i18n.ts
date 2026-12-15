@@ -719,6 +719,20 @@ export interface Messages {
     continuing: boolean
   }) => string
   /**
+   * Panel-only status line while a failed model request is retried after the
+   * transport budget is spent. `seconds` is the wait before the next attempt;
+   * `attempt` counts agent-level retries (1-based, unbounded).
+   */
+  chatModelRetrying: (params: { seconds: number; attempt: number }) => string
+  /** Panel-only status line when the thinking parameter is dropped after a 400. */
+  chatModelDropThinking: string
+  /** Panel-only status line when temperature/max tokens are dropped after a 400. */
+  chatModelDropSampling: string
+  /** Panel-only status line when tools are dropped after a 400. */
+  chatModelDropTools: string
+  /** Panel-only status line when a rejected model is replaced by an alternate. */
+  chatModelSwitching: (params: { model: string }) => string
+  /**
    * Status line while an answer the provider cut at its output-token cap is
    * being continued. Both counts are 1-based continuations, not attempts.
    */
@@ -2576,6 +2590,13 @@ const en: Messages = {
     continuing
       ? `Connection lost. Reconnecting in ${seconds}s (${retry}/${retries}) — continuing the reply where it stopped…`
       : `Connection lost. Reconnecting in ${seconds}s (${retry}/${retries})…`,
+  chatModelRetrying: ({ seconds, attempt }) =>
+    `Model request failed — retrying in ${seconds}s (attempt ${attempt})…`,
+  chatModelDropThinking: 'The model rejected the thinking setting — retrying without it…',
+  chatModelDropSampling:
+    'The model rejected the sampling settings — retrying without temperature and max tokens…',
+  chatModelDropTools: 'The model rejected the tool definitions — retrying without tools…',
+  chatModelSwitching: ({ model }) => `Model unavailable — switching to ${model} and retrying…`,
   chatContinuingTruncated: ({ continuation, continuations }) =>
     `The answer reached the model's per-reply output limit — continuing it (${continuation}/${continuations})…`,
   chatReplyStillTruncated:
@@ -4360,6 +4381,12 @@ const zhCN: Messages = {
     continuing
       ? `连接中断，${seconds}s 后自动重连（第 ${retry}/${retries} 次）——从已输出的内容继续…`
       : `连接中断，${seconds}s 后自动重连（第 ${retry}/${retries} 次）…`,
+  chatModelRetrying: ({ seconds, attempt }) =>
+    `模型请求失败，${seconds}s 后自动重试（第 ${attempt} 次）…`,
+  chatModelDropThinking: '模型不支持思考参数，已去掉该参数并重试…',
+  chatModelDropSampling: '模型拒绝了采样参数，已去掉 temperature 与 max tokens 并重试…',
+  chatModelDropTools: '模型拒绝了工具定义，已去掉工具并重试…',
+  chatModelSwitching: ({ model }) => `当前模型不可用，正在切换到 ${model} 并重试…`,
   chatContinuingTruncated: ({ continuation, continuations }) =>
     `回复达到了模型单次输出上限，正在自动续写（第 ${continuation}/${continuations} 次）…`,
   chatReplyStillTruncated:

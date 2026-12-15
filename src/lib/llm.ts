@@ -311,9 +311,11 @@ export interface StreamContinueInfo {
  * Caller-owned retry budget.
  *
  * Omitted → the provider-wide default (3 attempts, exponential backoff) and a
- * stream that dies AFTER text has been delivered stays terminal. Set → the
- * wait between attempts is fixed, and a partial reply is resumed by
- * continuation (see {@link streamCompletion}).
+ * failure after the body started streaming stays terminal. Set → the wait
+ * between attempts is fixed and a partial reply is resumed by continuation
+ * (see {@link streamCompletion}); a stream cut while emitting tool-call
+ * fragments is retried like any other transient failure, and the fragments
+ * are discarded rather than resumed.
  */
 export interface StreamRetryPolicy {
   /** Additional requests after the first one fails (10 = 1 initial + 10). */
@@ -507,14 +509,6 @@ export class SseAccumulator {
     return this.done
   }
 
-  /**
-   * How many tool calls this stream announced. A failed attempt with any call
-   * in flight cannot be continued — half a JSON argument list is not a call.
-   */
-  get toolCallCount(): number {
-    return this.toolCalls.size
-  }
-
   result(): StreamResult {
     const toolCalls = [...this.toolCalls.values()]
       .sort((a, b) => a.index - b.index)
@@ -649,6 +643,14 @@ export interface StreamRequest {
    */
   attribution?: TokenAttribution
   /**
+   * Text from this reply that an earlier `streamCompletion` call already
+   * streamed to the user. The first attempt resumes from it with the same
+   * assistant-plus-continue payload a mid-stream retry uses, and the returned
+   * `content` includes it; `onText` still receives only new deltas. Omitted
+   * when nothing has been shown yet.
+   */
+  initialDelivered?: string
+  /**
    * Caller-owned retry budget. Chat turns pass 10 retries at a fixed 5s so a
    * dropped stream reconnects and continues instead of ending the turn.
    */
@@ -686,10 +688,16 @@ const RETRY_BASE_MS = 500
 /** Upper bound on a single backoff wait. */
 const RETRY_MAX_MS = 8000
 
+/**
+ * Failure kinds a caller can act on without parsing the message: a thinking
+ * parameter the model rejected, or a model the endpoint does not serve.
+ */
+export type LlmErrorCode = 'unsupported-thinking' | 'model-unavailable'
+
 /** A failed HTTP response, described in a way the caller can act on. */
 interface HttpFailure {
   message: string
-  code?: 'unsupported-thinking'
+  code?: LlmErrorCode
 }
 
 /**
@@ -705,13 +713,13 @@ export class LlmError extends Error {
   readonly transient: boolean
   /**
    * Machine-readable failure kind, for callers that localize the message
-   * themselves. The message stays English because this module is shared with
-   * the Runner, which has no locale.
+   * themselves or recover from a specific rejection. The message stays English
+   * because this module is shared with the Runner, which has no locale.
    */
-  readonly code?: 'unsupported-thinking'
+  readonly code?: LlmErrorCode
   constructor(
     message: string,
-    options: { status?: number; transient?: boolean; code?: 'unsupported-thinking' } = {},
+    options: { status?: number; transient?: boolean; code?: LlmErrorCode } = {},
   ) {
     super(message)
     this.name = 'LlmError'
@@ -784,8 +792,16 @@ function buildHeaders(request: {
  * answer rides in the preceding assistant message, so the instruction only has
  * to stop the model from restarting or repeating it.
  */
-const STREAM_CONTINUE_PROMPT =
-  '[The reply above was interrupted mid-transmission. Continue from exactly where it stopped: do not repeat any text already written, do not restart the answer, and do not mention the interruption.]'
+const STREAM_CONTINUE_INSTRUCTION =
+  '[The reply above was interrupted mid-transmission. Continue from exactly where it stopped: do not repeat any text already written, do not restart the answer, and do not mention the interruption.'
+const STREAM_CONTINUE_PROMPT = `${STREAM_CONTINUE_INSTRUCTION}]`
+/**
+ * Variant for a reply where a tool call was in progress when it was cut. The
+ * incomplete call was discarded and never ran, and the model cannot see it,
+ * so the prompt has to ask for the whole call again or the tool would silently
+ * never execute.
+ */
+const STREAM_CONTINUE_TOOL_PROMPT = `${STREAM_CONTINUE_INSTRUCTION} The interruption cut a tool call that was in progress, and its fragment was discarded without ever running: if you were emitting a tool call, emit it again in full, including its name and complete arguments.]`
 
 /**
  * Streams one completion.
@@ -872,10 +888,15 @@ export async function streamCompletion(
 
   // Text already streamed to the caller across attempts. A retry with this
   // non-empty resumes from it; the final content is this plus the last
-  // attempt's own output.
-  let delivered = ''
+  // attempt's own output. `initialDelivered` is text an earlier call already
+  // showed the user, so the very first attempt is a continuation too.
+  let delivered = request.initialDelivered ?? ''
   let reasoning = ''
   let lastUsage: TokenUsage | null = null
+  // A cut happened while tool-call fragments were in flight. The fragments
+  // are discarded, so every later continuation must ask for the complete call
+  // again; the flag stays until this call returns.
+  let hasInterruptedToolCall = false
 
   let attempt = 1
   while (attempt <= attempts) {
@@ -890,7 +911,12 @@ export async function streamCompletion(
           messages: [
             ...baseMessages,
             { role: 'assistant', content: delivered },
-            { role: 'user', content: STREAM_CONTINUE_PROMPT },
+            {
+              role: 'user',
+              content: hasInterruptedToolCall
+                ? STREAM_CONTINUE_TOOL_PROMPT
+                : STREAM_CONTINUE_PROMPT,
+            },
           ],
         }
       : body
@@ -962,15 +988,15 @@ export async function streamCompletion(
       const result = accumulator.finish()
 
       // A clean close carrying neither `[DONE]` nor `finish_reason` is a cut
-      // connection dressed up as a completed reply. Only callers that opted
-      // into retrying get the heuristic; for everyone else partial content is
-      // historically returned as-is.
+      // connection dressed up as a completed reply — including one that only
+      // emitted tool-call fragments. Only callers that opted into retrying get
+      // the heuristic; for everyone else partial output is historically
+      // returned as-is.
       if (
         policy !== undefined &&
         !accumulator.isDone &&
         result.finishReason === null &&
-        result.toolCalls.length === 0 &&
-        (result.content.length > 0 || delivered.length > 0)
+        (result.content.length > 0 || result.toolCalls.length > 0 || delivered.length > 0)
       ) {
         throw new LlmError('The model stream ended before the reply completed.', {
           transient: true,
@@ -1024,16 +1050,17 @@ export async function streamCompletion(
               { transient: true },
             )
       // Whatever this attempt managed to stream is already visible to the
-      // user; carry it forward so the next request continues from it.
+      // user; carry it forward so the next request continues from it. Any
+      // tool-call fragments die with this attempt — a half-assembled call is
+      // never returned or executed, and the continuation prompt asks for the
+      // whole call again.
       const partial = accumulator?.result()
       delivered += partial?.content ?? ''
       reasoning += partial?.reasoning ?? ''
-      // A half-announced tool call can never be resumed (its JSON arguments
-      // may be cut mid-token), and a permanent failure will not heal.
-      const resumable =
-        (partial?.toolCalls.length ?? 0) === 0 &&
-        failure.transient &&
-        (policy !== undefined || !streaming)
+      if ((partial?.toolCalls.length ?? 0) > 0) hasInterruptedToolCall = true
+      // A permanent failure will not heal, and a body-less failure without a
+      // retry policy keeps the historical terminal behavior.
+      const resumable = failure.transient && (policy !== undefined || !streaming)
       if (!resumable || attempt === attempts) throw failure
 
       const delayMs = policy ? policy.delayMs : retryBackoffMs(attempt)
@@ -1157,13 +1184,39 @@ export async function testConnection(request: {
 }
 
 /**
+ * Whether a provider's 400/422 detail says the requested model itself is
+ * missing or unsupported, as opposed to a parameter the model rejects.
+ *
+ * The detail is normalized the same way as the thinking check, and the
+ * missing-model wording is kept adjacent to "model" (or scoped by the
+ * thinking check running first) so parameter failures such as "invalid
+ * temperature for this model" never get read as a missing model.
+ */
+function isModelUnavailableDetail(detail: string): boolean {
+  if (!detail) return false
+  const normalized = detail.toLowerCase().replace(/[\s_.-]/g, '')
+  return [
+    // "model not found", "the model <name> does not exist", "this model is not
+    // supported", "the model is not available", "model unavailable", ...
+    /model.*(notfound|notexist|doesnotexist|doesntexist|notavailable|unavailable|isnotsupported|notsupported|isinvalid|notvalid)/,
+    // "no such model", "unknown model", "unsupported model", "invalid model
+    // ...", "not a valid model". The adjacency and the `parameter` exclusion
+    // keep "invalid model parameter" a parameter failure.
+    /(nosuch|missing|unknown|invalid|unsupported)model(?!parameter)|notavalidmodel/,
+    // "not found the model <name>": vendors that put the state first.
+    /(notfound|notexist|doesnotexist).{0,40}model/,
+  ].some((pattern) => pattern.test(normalized))
+}
+
+/**
  * Turns a failed response into an actionable message.
  *
  * Status codes carry consistent meaning across OpenAI-compatible vendors, so
  * they are mapped generically and the vendor's own `error.message` is appended
- * for the specifics. A vendor that rejects a parameter the model does not
- * accept also gets a code, so the caller can explain the failure in the
- * user's language instead of showing the vendor's raw English.
+ * for the specifics. A rejected thinking parameter or a missing/unsupported
+ * model also gets a code, so the caller can explain the failure in the user's
+ * language or recover by changing parameters or model instead of showing the
+ * vendor's raw English.
  */
 async function describeHttpFailure(response: Response, who: string): Promise<HttpFailure> {
   let detail = ''
@@ -1183,10 +1236,16 @@ async function describeHttpFailure(response: Response, who: string): Promise<Htt
     detail = ''
   }
   const suffix = detail ? `: ${detail}` : ''
-  const code: HttpFailure['code'] =
-    (response.status === 400 || response.status === 422) && isUnsupportedThinkingDetail(detail)
-      ? 'unsupported-thinking'
-      : undefined
+  // `unsupported-thinking` is decided first: a rejected thinking parameter is
+  // a parameter problem, never a missing model, even when the wording happens
+  // to mention the model.
+  let code: LlmErrorCode | undefined
+  if (response.status === 404) {
+    code = 'model-unavailable'
+  } else if (response.status === 400 || response.status === 422) {
+    if (isUnsupportedThinkingDetail(detail)) code = 'unsupported-thinking'
+    else if (isModelUnavailableDetail(detail)) code = 'model-unavailable'
+  }
 
   if (code === 'unsupported-thinking') {
     return {
@@ -1204,12 +1263,14 @@ async function describeHttpFailure(response: Response, who: string): Promise<Htt
     case 404:
       return {
         message: `${who} has no such endpoint or model (404). Check the base URL and the model name${suffix}`,
+        code,
       }
     case 429:
       return { message: `${who} rate limit or quota reached (429)${suffix}` }
     default:
       return {
         message: `${who} request failed (${response.status} ${response.statusText})${suffix}`,
+        ...(code ? { code } : {}),
       }
   }
 }
