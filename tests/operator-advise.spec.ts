@@ -671,6 +671,205 @@ describe('parseOperatorAdviseReply', () => {
   })
 })
 
+/**
+ * The turn used to die whenever the answer was not clean JSON, even though the
+ * model HAD answered: `The AI answer was not a readable JSON object, so nothing
+ * was added.` Each case below is a shape real answers take — prose around the
+ * object, a model-style comment, a curly quote, a smart-quoted value — and each
+ * one must now land instead of being refused.
+ */
+describe('parseOperatorAdviseReply tolerant extraction', () => {
+  const offered = ['new-tab', 'event-click', 'forms']
+
+  it('reads the first balanced object past prose that also has braces', () => {
+    const parsed = parseOperatorAdviseReply(
+      '好的，这是结果：\n```json\n{"reply":"已添加","proposals":[{"blockId":"new-tab","data":{"url":"https://b"}}]}\n```\n上面的 `{reply, proposals}` 结构就是格式。',
+      offered,
+    )
+    expect(parsed?.reply).toBe('已添加')
+    expect(parsed?.proposals.map((proposal) => proposal.blockId)).toEqual(['new-tab'])
+  })
+
+  it('prefers the JSON fence when prose before it also has a balanced object', () => {
+    const parsed = parseOperatorAdviseReply(
+      'I will answer like {"note":"draft"} first.\n```json\n{"reply":"ok","proposals":[{"blockId":"forms","data":{"selector":"#x"}}]}\n```',
+      offered,
+    )
+    expect(parsed?.reply).toBe('ok')
+    expect(parsed?.proposals[0]?.blockId).toBe('forms')
+  })
+
+  it('is not fooled by a close brace inside a string literal', () => {
+    const parsed = parseOperatorAdviseReply(
+      '{"reply":"click the } button","proposals":[{"blockId":"event-click","data":{"selector":"#go"}}]} then done }',
+      offered,
+    )
+    expect(parsed?.reply).toBe('click the } button')
+    expect(parsed?.proposals[0]?.blockId).toBe('event-click')
+  })
+
+  it('repairs trailing commas, model-style comments and curly quotes in one pass', () => {
+    // `//` and a trailing comma make JSON.parse throw twice over; the local
+    // repair is what has to recover the answer, not a second model call.
+    const parsed = parseOperatorAdviseReply(
+      '{\n  // the step the user asked for\n  "reply": "已添加",\n  "proposals": [\n    { "blockId": "new-tab", "data": { "url": "https://b", }, },\n  ],\n}',
+      offered,
+    )
+    expect(parsed?.reply).toBe('已添加')
+    expect(parsed?.proposals).toEqual([
+      { blockId: 'new-tab', data: { url: 'https://b' }, rationale: '' },
+    ])
+
+    const quoted = parseOperatorAdviseReply(
+      '{“reply”: “已添加”, “proposals”: [{“blockId”: “forms”, “data”: {“selector”: “#city”}}]}',
+      offered,
+    )
+    expect(quoted?.reply).toBe('已添加')
+    expect(quoted?.proposals[0]?.data).toEqual({ selector: '#city' })
+
+    const blockComment = parseOperatorAdviseReply(
+      '{"reply":"ok", /* one step */ "proposals":[{"blockId":"forms","data":{"selector":"#city"}}]}',
+      offered,
+    )
+    expect(blockComment?.proposals[0]?.blockId).toBe('forms')
+  })
+
+  it('leaves a URL with // alone when repairing comments', () => {
+    const parsed = parseOperatorAdviseReply(
+      '{\n // opens the site\n "reply": "ok",\n "proposals": [\n { "blockId": "new-tab", "data": { "url": "https://a.b/c" } },\n ]\n}',
+      offered,
+    )
+    expect(parsed?.proposals[0]?.data).toEqual({ url: 'https://a.b/c' })
+  })
+
+  it('never rewrites the answer the user sees: the repair only feeds the parse', () => {
+    const raw =
+      '```json\n{"reply":"ok","proposals":[{"blockId":"new-tab","data":{"url":"https://b"}},],}\n```'
+    const parsed = parseOperatorAdviseReply(raw, offered)
+    expect(parsed?.proposals[0]?.blockId).toBe('new-tab')
+    expect(raw).toContain(',],}')
+  })
+
+  it('keeps an answer whose JSON is genuinely cut off refused', () => {
+    expect(
+      parseOperatorAdviseReply('{"reply":"ok","proposals":[{"blockId":"new-t', offered),
+    ).toBeNull()
+  })
+
+  it('never touches a brace or a slash inside a string value', () => {
+    // The repair pass and the balanced scan both work on raw text; a Chinese reply
+    // that quotes braces, or a URL with a double slash, must come back verbatim.
+    const parsed = parseOperatorAdviseReply(
+      '{\n // added\n "reply": "已添加 {a} 步骤，见 // 说明",\n "proposals": [{"blockId":"new-tab","data":{"url":"https://a.b/c"}},],\n}',
+      offered,
+    )
+    expect(parsed?.reply).toBe('已添加 {a} 步骤，见 // 说明')
+    expect(parsed?.proposals[0]?.data).toEqual({ url: 'https://a.b/c' })
+  })
+})
+
+describe('parseOperatorAdviseReply notes', () => {
+  const offered = ['new-tab', 'forms', 'data-mapping']
+
+  it('lands an unknown action as append and says so instead of dropping the turn', () => {
+    const parsed = parseOperatorAdviseReply(
+      '{"reply":"已添加","action":"add","proposals":[{"blockId":"new-tab","data":{"url":"https://b"}}]}',
+      offered,
+    )
+    expect(parsed?.action).toBe('append')
+    expect(parsed?.proposals).toHaveLength(1)
+    expect(parsed?.actionFallback).toBe('add')
+  })
+
+  it('records no note when the action is one this build knows', () => {
+    const parsed = parseOperatorAdviseReply(
+      '{"reply":"ok","action":"prepend","proposals":[{"blockId":"forms","data":{"selector":"#x"}}]}',
+      offered,
+    )
+    expect(parsed?.actionFallback).toBeUndefined()
+  })
+})
+
+describe('parseOperatorAdviseReply ops tolerance', () => {
+  const offered = ['new-tab', 'event-click', 'data-mapping']
+
+  const insertRow = (extra: Record<string, unknown> = {}) => ({
+    kind: 'insert',
+    proposals: [{ blockId: 'new-tab', data: { url: 'https://b' } }],
+    ...extra,
+  })
+
+  it('infers a missing anchor and side, so the step still lands where the user pointed', () => {
+    const parsed = parseOperatorAdviseReply(
+      JSON.stringify({
+        reply: 'ok',
+        selectedNodeId: 'n1',
+        ops: [insertRow()],
+      }),
+      offered,
+    )
+    expect(parsed?.ops).toHaveLength(1)
+    expect(parsed?.ops?.[0]).toMatchObject({ kind: 'insert', anchorNodeId: 'n1', side: 'after' })
+  })
+
+  it('falls back to the payload anchorNodeId when the row names no target', () => {
+    const parsed = parseOperatorAdviseReply(
+      JSON.stringify({
+        reply: 'ok',
+        anchorNodeId: 'n2',
+        ops: [insertRow({ side: 'before' })],
+      }),
+      offered,
+    )
+    expect(parsed?.ops?.[0]).toMatchObject({ anchorNodeId: 'n2', side: 'before' })
+  })
+
+  it('drops only the row it cannot place and names it, instead of voiding the answer', () => {
+    // The good row names its anchor; the second row carries no target anywhere in
+    // the answer, which is the one shape the gate cannot infer its way out of.
+    const parsed = parseOperatorAdviseReply(
+      JSON.stringify({
+        reply: 'ok',
+        ops: [
+          insertRow({ anchorNodeId: 'n1' }),
+          { kind: 'insert', side: 'middle', proposals: [{ blockId: 'new-tab', data: {} }] },
+        ],
+      }),
+      offered,
+    )
+    expect(parsed?.ops).toHaveLength(1)
+    expect(parsed?.ops?.[0]).toMatchObject({ kind: 'insert', anchorNodeId: 'n1', side: 'after' })
+    expect(parsed?.rejected).toEqual(['ops[1]: insert without a usable anchor'])
+  })
+
+  it('keeps the all-or-nothing rule when no operation survives or the answer is contradictory', () => {
+    // Every row unusable: there is nothing left to apply, and an empty batch is
+    // not a success.
+    expect(
+      parseOperatorAdviseReply(
+        JSON.stringify({ reply: 'ok', ops: [{ kind: 'insert', side: 'after' }] }),
+        offered,
+      ),
+    ).toBeNull()
+    // A `patch` that names no step is not an insert with a guessed anchor.
+    expect(
+      parseOperatorAdviseReply(
+        JSON.stringify({ reply: 'ok', selectedNodeId: 'n1', ops: [{ kind: 'patch' }] }),
+        offered,
+      ),
+    ).toBeNull()
+    // An op kind this build does not have is not a row to drop quietly.
+    expect(
+      parseOperatorAdviseReply(
+        JSON.stringify({ reply: 'ok', selectedNodeId: 'n1', ops: [insertRow(), { kind: 'swap' }] }),
+        offered,
+      ),
+    ).toBeNull()
+    // `ops` set to something that is not a list at all.
+    expect(parseOperatorAdviseReply(JSON.stringify({ reply: 'ok', ops: {} }), offered)).toBeNull()
+  })
+})
+
 describe('operatorDigestOf', () => {
   it('lists steps in flow order with parameters, variables and the selection', () => {
     const digest = operatorDigestOf(
@@ -1112,10 +1311,19 @@ describe('parseOperatorAdviseReply action', () => {
     expect(parsed?.action).toBe('prepend')
   })
 
-  it('refuses the whole turn when the action names nothing', () => {
-    // Guessing would put a replace answer onto the canvas as new steps.
-    expect(parseOperatorAdviseReply('{"reply":"ok","action":"delete"}', offered)).toBeNull()
-    expect(parseOperatorAdviseReply('{"reply":"ok","action":7}', offered)).toBeNull()
+  it('falls back to append when the action names nothing, and records a note', () => {
+    // `action` only picks where a single chain lands; the steps are the substance.
+    // Refusing the whole turn over a word the model got wrong is what the user
+    // saw as "the AI answer was not readable" after a perfectly good answer.
+    for (const written of ['"delete"', '7', '"ADD"', '""']) {
+      const parsed = parseOperatorAdviseReply(`{"reply":"ok","action":${written}}`, offered)
+      expect(parsed?.action).toBe('append')
+      expect(parsed?.actionFallback).toBeDefined()
+    }
+    // A KNOWN action is still respected, never rewritten.
+    const edit = parseOperatorAdviseReply('{"reply":"ok","action":"edit"}', offered)
+    expect(edit?.action).toBe('edit')
+    expect(edit?.actionFallback).toBeUndefined()
   })
 })
 

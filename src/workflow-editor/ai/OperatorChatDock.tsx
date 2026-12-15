@@ -178,6 +178,9 @@ interface Turn {
   lastRunMissing?: boolean
   /** An assistant row that reports a failure rather than a landed chain. */
   failed?: boolean
+  /** The `action` the model wrote when it named nothing this build has: the turn
+   *  landed as `append`, and the row says so instead of passing it off. */
+  actionFallback?: string
   /** The answer is waiting to be landed: the steps need a parameter only the page
    *  can supply, so the user picks between acting on it once first and landing the
    *  guess. Nothing is on the canvas while this is set. */
@@ -239,6 +242,7 @@ function hydrateTurns(value: unknown[]): Turn[] {
       turn.thinkingSkippedModel = entry.thinkingSkippedModel
     if (typeof entry.observed === 'string') turn.observed = entry.observed
     if (entry.failed === true) turn.failed = true
+    if (typeof entry.actionFallback === 'string') turn.actionFallback = entry.actionFallback
     if (entry.lastRunMissing === true) turn.lastRunMissing = true
     if (
       isRecord(entry.page) &&
@@ -983,6 +987,7 @@ export default function OperatorChatDock({
           ...(data.raw ? { raw: data.raw } : {}),
           ...(data.reasoning ? { reasoning: data.reasoning } : {}),
           ...(data.thinkingSkippedModel ? { thinkingSkippedModel: data.thinkingSkippedModel } : {}),
+          ...(data.actionFallback ? { actionFallback: data.actionFallback } : {}),
           ...(opsLanding ? { landing: opsLanding } : {}),
         })
         return
@@ -1008,6 +1013,7 @@ export default function OperatorChatDock({
           ...(data.lastRun ? { lastRun: data.lastRun } : {}),
           ...(data.lastRunMissing ? { lastRunMissing: true } : {}),
           ...(data.screenshot ? { screenshot: data.screenshot } : {}),
+          ...(data.actionFallback ? { actionFallback: data.actionFallback } : {}),
           offer: {
             action: chain,
             proposals: data.proposals,
@@ -1056,6 +1062,7 @@ export default function OperatorChatDock({
         ...(data.lastRun ? { lastRun: data.lastRun } : {}),
         ...(data.lastRunMissing ? { lastRunMissing: true } : {}),
         ...(data.screenshot ? { screenshot: data.screenshot } : {}),
+        ...(data.actionFallback ? { actionFallback: data.actionFallback } : {}),
         ...(landing ? { landing } : {}),
       })
     } catch (error) {
@@ -1286,6 +1293,11 @@ export default function OperatorChatDock({
             key={index}
           >
             <p className="whitespace-pre-wrap">{turn.content}</p>
+            {turn.actionFallback && (
+              <p className="mt-1 text-[11px] leading-snug text-warn">
+                {t('operatorAiActionFallback').replace('{action}', turn.actionFallback)}
+              </p>
+            )}
             {turn.proposals && turn.proposals.length > 0 && (
               <ul className="mt-1 space-y-0.5">
                 {turn.proposals.map((proposal, position) => (
@@ -1378,7 +1390,15 @@ export default function OperatorChatDock({
               />
             )}
             {turn.failed && (
-              <p className="mt-1 text-[11px] leading-snug text-err">{t('operatorAiFailed')}</p>
+              <>
+                <p className="mt-1 text-[11px] leading-snug text-err">{t('operatorAiFailed')}</p>
+                {/* A refused answer is not a dead end, and the hint is what the
+                    user reads instead of re-typing the request blindly. The raw
+                    text above (when the engine kept it) says which cause it is. */}
+                <p className="mt-1 text-[11px] leading-snug text-faint">
+                  {t('operatorAiFailedHint')}
+                </p>
+              </>
             )}
           </div>
         ))}

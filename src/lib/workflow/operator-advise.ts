@@ -136,11 +136,16 @@ export interface OperatorAdviseReply {
   /** `append` when the model did not say otherwise. */
   action: OperatorAction
   proposals: OperatorProposal[]
-  /** Ids the model asked for that it was never offered, or that exceeded the cap. */
+  /** Ids the model asked for that it was never offered, that exceeded the cap,
+   *  and ops rows the shape gate dropped (those read `ops[<index>]: <why>`). */
   rejected: string[]
   /** A multi-operation answer (insert + patch), applied atomically. Absent on a
    *  single-action answer, which the editor lands through the legacy path. */
   ops?: OperatorEditOp[]
+  /** The `action` the model wrote when it named nothing this build has; the turn
+   *  landed as `append`, and the editor says so. Absent when the answer was kept
+   *  as written. */
+  actionFallback?: string
 }
 
 /**
@@ -263,8 +268,13 @@ export interface OperatorAdviseResult {
   ops?: OperatorEditOp[]
   /** Operators the model asked for that this build can actually land. */
   proposals: OperatorProposal[]
-  /** Ids it asked for that it was never offered, or that exceeded the cap. */
+  /** Ids it asked for that it was never offered, or that exceeded the cap; and ops
+   *  rows the shape gate dropped (`ops[<index>]: <why>`). */
   rejected: string[]
+  /** Set when the answer named an `action` this build does not have and the turn
+   *  landed as `append` instead — the editor must say so, or it would look like
+   *  the model had asked for an append. */
+  actionFallback?: string
   /** The page the parameters were grounded in; `null` when none could be read. */
   page?: OperatorPageRef | null
   /** The last run the answer was grounded in, when the user turned that switch
@@ -1271,52 +1281,195 @@ function proposalDataOf(value: unknown): Record<string, unknown> {
 }
 
 /**
+ * The character at `index`, or '' past the end. Extensions target modern V8, but
+ * indexing a string must not produce undefined into a comparison chain.
+ */
+function charAt(text: string, index: number): string {
+  return index >= 0 && index < text.length ? text[index]! : ''
+}
+
+/**
+ * The end (exclusive) of the JSON object/array starting at `index`, or -1 when it
+ * is not closed. Strings and their escapes are skipped, so a `}` inside a selector
+ * or a sentence cannot end the scan early (and a mid-string brace cannot start it).
+ */
+function balancedEndOf(text: string, index: number): number {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let cursor = index; cursor < text.length; cursor += 1) {
+    const char = text[cursor]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') inString = true
+    else if (char === '{' || char === '[') depth += 1
+    else if (char === '}' || char === ']') {
+      depth -= 1
+      if (depth === 0) return cursor + 1
+      if (depth < 0) return -1
+    }
+  }
+  return -1
+}
+
+/**
+ * Rewrites one model-shaped JSON body into strict JSON, touching nothing inside a
+ * string literal: curly quotes become `"`, `//` and block comments are removed,
+ * and a comma before a closing bracket is dropped. Models hand-write large schema
+ * examples, and these three slips are what `JSON.parse` refuses.
+ */
+function repairJsonBody(body: string): string {
+  let out = ''
+  let inString = false
+  let escaped = false
+  // A comma is kept optimistically and taken back if the next significant char
+  // closes the object/array — that is what a trailing comma is.
+  let pendingComma = false
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index]!
+    if (inString) {
+      if (escaped) {
+        out += char
+        escaped = false
+      } else if (char === '\\') {
+        out += char
+        escaped = true
+      } else if (char === '"' || char === '”' || char === '“') {
+        out += '"'
+        inString = false
+      } else out += char
+      continue
+    }
+    const next = charAt(body, index + 1)
+    if (char === '/' && next === '/') {
+      // Skip to the newline, not past it: the loop's own step lands on it.
+      while (index + 1 < body.length && charAt(body, index + 1) !== '\n') index += 1
+      continue
+    }
+    if (char === '/' && next === '*') {
+      index += 2
+      while (index + 1 < body.length && !(body[index] === '*' && body[index + 1] === '/')) {
+        index += 1
+      }
+      index += 1
+      continue
+    }
+    if (char === '"' || char === '“' || char === '”') {
+      inString = true
+      out += '"'
+      pendingComma = false
+      continue
+    }
+    if (char === ',') {
+      pendingComma = true
+      out += char
+      continue
+    }
+    if (char === '}' || char === ']') {
+      // Trailing comma: take the comma (and the whitespace after it) back.
+      if (pendingComma) out = out.replace(/,\s*$/, '')
+      pendingComma = false
+      out += char
+      continue
+    }
+    if (!/\s/.test(char)) pendingComma = false
+    out += char
+  }
+  return out
+}
+
+/**
+ * The JSON object an answer carries, read the way models actually write it.
+ *
+ * Order matters: a ```json fence is the strongest signal the model gave, so it
+ * wins over anything in the prose around it. Otherwise the scan is
+ * bracket-balanced and returns the FIRST object that closes, and the first one
+ * that parses — a prose example (`use the {reply, ops} shape`) is balanced but
+ * not JSON, so it is stepped over instead of corrupting the slice the old
+ * first-`{`-to-last-`}` read took.
+ *
+ * Each candidate is tried verbatim first and then through {@link repairJsonBody};
+ * `text` is never modified, so the caller can keep the model's own words.
+ */
+export function jsonObjectFromModelAnswer(text: string): Record<string, unknown> | null {
+  const cleaned = unwrapFencedAnswer(stripThinkBlocks(text))
+  const parsedOf = (candidate: string): Record<string, unknown> | null => {
+    for (const attempt of [candidate, repairJsonBody(candidate)]) {
+      try {
+        const value = JSON.parse(attempt) as unknown
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          return value as Record<string, unknown>
+        }
+      } catch {
+        // Next spelling; the caller decides what an unreadable answer means.
+      }
+    }
+    return null
+  }
+
+  for (const fence of cleaned.matchAll(/```[ \t]*(?:json|JSON)?[ \t]*\r?\n([\s\S]*?)(?:```|$)/g)) {
+    const body = fence[1]
+    if (body === undefined) continue
+    const start = body.indexOf('{')
+    if (start < 0) continue
+    const end = balancedEndOf(body, start)
+    const parsed = parsedOf(end > 0 ? body.slice(start, end) : body.slice(start))
+    if (parsed) return parsed
+  }
+
+  for (let index = 0; index < cleaned.length; index += 1) {
+    if (cleaned[index] !== '{') continue
+    const end = balancedEndOf(cleaned, index)
+    // An unclosed object (an answer cut at the provider's cap) is the last
+    // candidate: the repair pass may still close it, and nothing after it can.
+    const candidate = end > 0 ? cleaned.slice(index, end) : cleaned.slice(index)
+    const parsed = parsedOf(candidate)
+    if (parsed) return parsed
+    if (end < 0) break
+    index = end - 1
+  }
+  return null
+}
+
+/**
  * Read the model's answer back. Nothing is trusted: ids outside the offer (and
- * rows past the cap) are dropped and reported, an `action` that names nothing
- * voids the whole answer instead of being guessed as `append`, and every
- * parameter object is sanitized by the same gate AI Fix uses, which also strips
- * the `__workflowAi` namespace so the model cannot forge the provenance marker.
+ * rows past the cap) are dropped and reported, and every parameter object is
+ * sanitized by the same gate AI Fix uses, which also strips the `__workflowAi`
+ * namespace so the model cannot forge the provenance marker.
  *
  * The row SHAPE is read tolerantly, because a shape mistake used to lose the
  * whole step while the reply still claimed success: a lone row, a JSON-encoded
  * list and a differently spelled offered id are understood, and a named
  * operator with unusable parameters lands on its defaults so the missing-parameter
- * row can name the gap. Only an id this build never offered is refused.
+ * row can name the gap. An `action` that names nothing lands as `append` with a
+ * note — it only decides where one chain goes, while the operators are the
+ * substance. What is still refused: text with no JSON object in it at all, and
+ * an `ops` answer with no usable operation left.
  */
 export function parseOperatorAdviseReply(
   text: string,
   offeredBlockIds: readonly string[],
   maxOperators: number = OPERATOR_ADVISE_MAX_OPERATORS,
 ): OperatorAdviseReply | null {
-  const cleaned = unwrapFencedAnswer(stripThinkBlocks(text))
-  const start = cleaned.indexOf('{')
-  const end = cleaned.lastIndexOf('}')
-  if (start < 0 || end <= start) return null
-  let parsed: Record<string, unknown>
-  try {
-    parsed = JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>
-  } catch {
-    return null
-  }
-  if (typeof parsed !== 'object' || parsed === null) return null
+  const parsed = jsonObjectFromModelAnswer(text)
+  if (!parsed) return null
 
   const rawAction = parsed['action']
-  if (
-    rawAction !== undefined &&
-    rawAction !== null &&
-    rawAction !== 'append' &&
-    rawAction !== 'prepend' &&
-    rawAction !== 'edit' &&
-    rawAction !== 'replace'
-  ) {
-    // An action that names nothing is not a partial answer: the model broke the
-    // contract, so the whole turn is refused instead of being guessed as append.
-    return null
-  }
   const action: OperatorAction =
     rawAction === 'prepend' || rawAction === 'edit' || rawAction === 'replace'
       ? rawAction
       : 'append'
+  // The steps are the substance; `action` only decides where one chain lands.
+  // Refusing a whole answer over a word the model got wrong is what the user read
+  // as "the answer was not readable", so it lands as append and is reported.
+  const actionFallback =
+    action === 'append' && rawAction !== undefined && rawAction !== null && rawAction !== 'append'
+      ? String(rawAction).slice(0, 40)
+      : undefined
 
   const allowed = new Set(offeredBlockIds)
   const proposals: OperatorProposal[] = []
@@ -1345,15 +1498,24 @@ export function parseOperatorAdviseReply(
   if (proposals.length > kept.length) {
     rejected.push(...proposals.slice(maxOperators).map((proposal) => proposal.blockId))
   }
-  // A multi-operation answer is all-or-nothing further down, so a malformed one
-  // is refused here as a whole: landing half of it would be worse than saying the
-  // answer could not be read.
+  // Applying the usable operations is all-or-nothing (an insert and a patch that
+  // disagree would need the canvas mid-flight); READING the list is row-level, so
+  // one row the shape gate cannot place does not throw away the rest. `undefined`
+  // means "not an ops answer"; `null` means "an ops answer nothing survived in".
   const rawOps = parsed['ops']
-  const ops = parseOperatorEditOps(rawOps, offeredBlockIds, maxOperators)
-  if (rawOps !== undefined && ops === undefined) return null
+  const read = parseOperatorEditOps(rawOps, offeredBlockIds, maxOperators, parsed)
+  if (rawOps !== undefined && read === null) return null
+  if (read) rejected.push(...read.rejected)
 
   const reply = typeof parsed['reply'] === 'string' ? parsed['reply'].trim() : ''
-  return { reply, action, proposals: kept, rejected, ...(ops ? { ops } : {}) }
+  return {
+    reply,
+    action,
+    proposals: kept,
+    rejected,
+    ...(read?.ops ? { ops: read.ops } : {}),
+    ...(actionFallback !== undefined ? { actionFallback } : {}),
+  }
 }
 
 /**
@@ -1362,19 +1524,36 @@ export function parseOperatorAdviseReply(
  * Ids come from the model and are validated against the graph LATER (the editor
  * owns the live canvas); what is checked here is the closed-world part: the
  * operators must be ones this build offered, a side is `before`/`after`, and a
- * patch names a node id. `undefined` means "not an ops answer"; a malformed
- * `ops` also yields `undefined`, and the caller refuses the whole turn.
+ * patch names a node id. `undefined` means "not an ops answer".
+ *
+ * Row-level tolerance: an `insert` that names no anchor falls back to the
+ * answer's own `selectedNodeId`/`anchorNodeId`, and a missing side is `after` —
+ * the chain lands where the user's selection said, not nowhere. A row that is
+ * still unusable is DROPPED and reported, so one bad row cannot cost the others
+ * (`null` is returned only when nothing usable is left). What stays fatal: an
+ * operation kind this build does not have, `ops` that is not a list, and a
+ * `patch` naming no step — those are not shape slips but a different answer.
  */
 function parseOperatorEditOps(
   raw: unknown,
   offeredBlockIds: readonly string[],
   maxOperators: number,
-): OperatorEditOp[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  answer: Record<string, unknown>,
+): { ops: OperatorEditOp[]; rejected: string[] } | null | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw) || raw.length === 0) return null
   const allowed = new Set(offeredBlockIds)
   const ops: OperatorEditOp[] = []
-  for (const row of raw) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) return undefined
+  const rejected: string[] = []
+  const namedId = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+  // The model says which step it means once at the top of the answer; a row that
+  // only wrote `kind` is still answering about that step.
+  const answeredAnchor = namedId(answer['anchorNodeId']) || namedId(answer['selectedNodeId'])
+  for (let rowIndex = 0; rowIndex < raw.length; rowIndex += 1) {
+    const row = raw[rowIndex]
+    if (!row || typeof row !== 'object' || Array.isArray(row)) {
+      return null
+    }
     const record = row as Record<string, unknown>
     const proposals: OperatorProposal[] = []
     for (const proposalRow of proposalRowsOf(record['proposals'])) {
@@ -1390,47 +1569,67 @@ function parseOperatorEditOps(
         rationale: typeof rationale === 'string' ? rationale.trim() : '',
       })
     }
+    // The row's own position in the answer, so the message points at what the
+    // model actually wrote rather than at the surviving list.
+    const drop = (why: string): void => {
+      rejected.push(`ops[${rowIndex}]: ${why}`)
+    }
     const kind = record['kind']
+    // A kind this build does not have is a different answer, not a shape slip —
+    // checked before anything is dropped, so it can never be tolerated away.
+    if (kind !== 'insert' && kind !== 'patch' && kind !== 'move' && kind !== 'delete') {
+      return null
+    }
     // `move` and `delete` re-place or remove a step that already exists, so they
     // carry no operator rows; every other kind needs at least one.
-    if (kind !== 'move' && kind !== 'delete' && proposals.length === 0) return undefined
+    if (kind !== 'move' && kind !== 'delete' && proposals.length === 0) {
+      drop('no usable operator row')
+      continue
+    }
     if (kind === 'insert') {
-      const anchorNodeId =
-        typeof record['anchorNodeId'] === 'string' ? record['anchorNodeId'].trim() : ''
-      const side = record['side']
-      if (anchorNodeId === '') return undefined
-      if (side !== 'after' && side !== 'before') return undefined
+      const anchorNodeId = namedId(record['anchorNodeId']) || answeredAnchor
+      const side = record['side'] === 'before' ? 'before' : 'after'
+      if (anchorNodeId === '') {
+        drop('insert without a usable anchor')
+        continue
+      }
       ops.push({ kind: 'insert', anchorNodeId, side, proposals: proposals.slice(0, maxOperators) })
       continue
     }
     if (kind === 'patch') {
-      const nodeId = typeof record['nodeId'] === 'string' ? record['nodeId'].trim() : ''
+      const nodeId = namedId(record['nodeId'])
+      if (nodeId === '') return null
       const action = record['action']
-      if (nodeId === '') return undefined
-      if (action !== 'edit' && action !== 'replace') return undefined
+      if (action !== 'edit' && action !== 'replace') {
+        drop('patch action is neither edit nor replace')
+        continue
+      }
       ops.push({ kind: 'patch', nodeId, action, proposals: proposals.slice(0, maxOperators) })
       continue
     }
     if (kind === 'move') {
-      const nodeId = typeof record['nodeId'] === 'string' ? record['nodeId'].trim() : ''
-      const anchorNodeId =
-        typeof record['anchorNodeId'] === 'string' ? record['anchorNodeId'].trim() : ''
-      const side = record['side']
-      if (nodeId === '' || anchorNodeId === '') return undefined
-      if (side !== 'after' && side !== 'before') return undefined
+      const nodeId = namedId(record['nodeId'])
+      const anchorNodeId = namedId(record['anchorNodeId'])
+      const side = record['side'] === 'before' ? 'before' : 'after'
+      if (nodeId === '' || anchorNodeId === '') {
+        drop('move without both a step and an anchor')
+        continue
+      }
       // A move carries no operator rows: it re-places a step that already exists.
       ops.push({ kind: 'move', nodeId, anchorNodeId, side })
       continue
     }
     if (kind === 'delete') {
-      const nodeId = typeof record['nodeId'] === 'string' ? record['nodeId'].trim() : ''
-      if (nodeId === '') return undefined
+      const nodeId = namedId(record['nodeId'])
+      if (nodeId === '') {
+        drop('delete without a step')
+        continue
+      }
       ops.push({ kind: 'delete', nodeId, reconnect: record['reconnect'] !== false })
-      continue
     }
-    return undefined
   }
-  return ops
+  if (ops.length === 0) return null
+  return { ops, rejected }
 }
 
 /** Parameters worth showing the model: scalars the user can read off the node.

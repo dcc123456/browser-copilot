@@ -58,6 +58,7 @@ import {
   isObservableBlock,
   type OperatorAdviseDelta,
   type OperatorAdviseMessage,
+  type OperatorAdviseReply,
   type OperatorAdviseResult,
   type OperatorLastRun,
   type OperatorObserveResult,
@@ -167,6 +168,36 @@ function latestIntent(messages: readonly OperatorAdviseMessage[]): string {
   return ''
 }
 
+/**
+ * How many output tokens the answer may take. The answer is one JSON object built
+ * from a ~60-operator offer, so it is long; sending nothing leaves the gateway's
+ * own default in charge, and those defaults differ enough that a reply cut
+ * mid-object was one of the ways this turn failed. A profile that sets its own cap
+ * wins — that is the user's stated preference for this endpoint.
+ */
+const OPERATOR_ADVISE_MAX_TOKENS = 4096
+
+/** How many extra requests may finish an answer the provider cut at its own cap
+ *  (`finish_reason: "length"`). One continuation, never a loop. */
+const OPERATOR_ADVISE_CONTINUATIONS = 1
+
+/** How much of a refused answer rides back in the repair prompt. The tail of a
+ *  long answer is usually the object itself, but the head carries what the model
+ *  meant to say, so the head is what is quoted. */
+const OPERATOR_ADVISE_REPAIR_ECHO_CAP = 8000
+
+/**
+ * Why nothing was added when the answer is not JSON even after the repair round.
+ *
+ * The one source of this failure the user can act on is named, in that order:
+ * a cut answer, then a format the reader could not recover. It is a `reason`
+ * shown verbatim in the chat, so it reads as a sentence, not as a code.
+ */
+const OPERATOR_ADVISE_UNREADABLE =
+  'The AI replied, but its answer did not read as a JSON object even after asking again, ' +
+  'so nothing was added. The reply may have been cut off or written in the wrong format — ' +
+  'its raw text is under "Raw reply": check whether it ends mid-object, then send the request again.'
+
 /** Base64 payload length to raw bytes; only metadata on a transient attachment. */
 function dataUrlBytes(dataUrl: string): number {
   const comma = dataUrl.indexOf(',')
@@ -222,6 +253,10 @@ function defaultCallModel(
         ],
         signal,
         idleTimeoutMs: OPERATOR_ADVISE_IDLE_TIMEOUT_MS,
+        // Explicit cap plus one continuation: a provider that cuts the object at
+        // its output cap is finished off instead of being parsed as half JSON.
+        maxTokens: provider.maxTokens ?? OPERATOR_ADVISE_MAX_TOKENS,
+        continueOnLength: OPERATOR_ADVISE_CONTINUATIONS,
         retry: {
           retries: OPERATOR_ADVISE_RETRIES,
           delayMs: OPERATOR_ADVISE_RETRY_DELAY_MS,
@@ -325,6 +360,81 @@ interface AdviseTrace {
   reasoning: string[]
   /** The model whose thinking level could not be sent, when one was set. */
   thinkingSkippedModel?: string
+}
+
+/**
+ * The one follow-up a turn is allowed when the answer is not readable JSON.
+ *
+ * It is not the same request again: the model already decided, so it is handed
+ * its own answer and asked only to say it again in the documented shape. The
+ * original prompt rides along (the offer, the digest and the conversation are
+ * what the decision was made from — without them the ids it may name would not
+ * be known), and the previous answer is quoted as data, because a model shown
+ * its mistake as a turn tends to answer the mistake instead of restating it.
+ */
+function buildOperatorAdviseRepairPrompt(prompt: string, previousAnswer: string): string {
+  const trimmed = previousAnswer.trim()
+  const quoted =
+    trimmed.length > OPERATOR_ADVISE_REPAIR_ECHO_CAP
+      ? trimmed.slice(0, OPERATOR_ADVISE_REPAIR_ECHO_CAP)
+      : trimmed
+  return [
+    prompt,
+    '',
+    '## Your previous answer could not be read',
+    'It was not valid JSON, so it could not be used. Return the SAME decision as ONE JSON object only — no markdown fence, no commentary before or after it:',
+    '{"reply":"<one sentence for the user>","action":"append|prepend|edit|replace","proposals":[{"blockId":"<an offered id>","data":{ …parameters… },"rationale":"<why>"}]}',
+    'If the decision was a multi-step change, use the "ops" array shape this prompt documents instead of "proposals".',
+    'Use only operator ids from the list above. If nothing fits, return {"reply":"<why>","proposals":[]}.',
+    '',
+    '<previous_answer>',
+    quoted,
+    '</previous_answer>',
+  ].join('\n')
+}
+
+/** What {@link readAnswer} settles on: a reply that may land, or a readable failure. */
+type OperatorAdviseRead =
+  { ok: true; reply: OperatorAdviseReply; raw: string } | { ok: false; reason: string; raw: string }
+
+/**
+ * Read the model's answer, with exactly ONE repair round-trip when it is not
+ * readable JSON.
+ *
+ * The model answered — the failure was never "no answer" — so asking it once
+ * more for the same decision in the documented shape is cheaper than making the
+ * user type the request again. The round runs on the same call, so it shares the
+ * attribution, the cancellation signal and the cancellation error; a second
+ * unreadable answer settles as an actionable failure that keeps the FIRST
+ * answer in `raw`, which is the one the user needs to judge.
+ */
+async function readAnswer(
+  text: string,
+  prompt: string,
+  callModel: NonNullable<OperatorAdviseDeps['callModel']>,
+  offeredIds: readonly string[],
+  maxOperators: number,
+  onDelta: (delta: OperatorAdviseDelta) => void,
+): Promise<OperatorAdviseRead> {
+  const first = parseOperatorAdviseReply(text, offeredIds, maxOperators)
+  if (first) return { ok: true, reply: first, raw: text }
+
+  let repaired: string
+  try {
+    repaired = await callModel(buildOperatorAdviseRepairPrompt(prompt, text), undefined, onDelta)
+  } catch (error) {
+    // The repair is a second chance, not a second failure mode: a provider that
+    // could not answer it leaves the turn with the original refusal.
+    return {
+      ok: false,
+      reason: `${OPERATOR_ADVISE_UNREADABLE}\n\n${error instanceof Error ? error.message : String(error)}`,
+      raw: text,
+    }
+  }
+  const second = parseOperatorAdviseReply(repaired, offeredIds, maxOperators)
+  return second
+    ? { ok: true, reply: second, raw: repaired }
+    : { ok: false, reason: OPERATOR_ADVISE_UNREADABLE, raw: text }
 }
 
 export async function runOperatorAdvise(
@@ -446,13 +556,13 @@ async function advise(
   }
   if (deps.signal.aborted) throw new DOMException('Aborted', 'AbortError')
 
-  const parsed = parseOperatorAdviseReply(text, offeredIds, maxOperators)
-  if (!parsed) {
+  const parsed = await readAnswer(text, prompt, callModel, offeredIds, maxOperators, onDelta)
+  if (!parsed.ok) {
     return {
       ok: false,
-      reason: 'The AI answer was not a readable JSON object, so nothing was added.',
+      reason: parsed.reason,
       reply: '',
-      raw: text,
+      raw: parsed.raw,
       proposals: [],
       rejected: [],
       page: pageRef,
@@ -462,16 +572,16 @@ async function advise(
   // supply: a step whose element parameter is still empty. A vision call costs,
   // and screen pixels leave the machine — so a round that runs after this one
   // does not exist, and a retry that fails keeps the first answer.
-  if (!page || proposalsNeedingPage(parsed.proposals).length === 0) {
-    return { ok: true, ...parsed, raw: text, page: pageRef }
+  if (!page || proposalsNeedingPage(parsed.reply.proposals).length === 0) {
+    return { ok: true, ...parsed.reply, raw: parsed.raw, page: pageRef }
   }
   if (deps.signal.aborted) throw new DOMException('Aborted', 'AbortError')
 
   const route = await (deps.screenshotRoute ?? defaultScreenshotRoute)()
   const keep = (screenshot: OperatorScreenshotReport): OperatorAdviseResult => ({
     ok: true,
-    ...parsed,
-    raw: text,
+    ...parsed.reply,
+    raw: parsed.raw,
     page: pageRef,
     screenshot,
   })
@@ -509,6 +619,8 @@ async function advise(
   }
   if (deps.signal.aborted) throw new DOMException('Aborted', 'AbortError')
 
+  // The screenshot round is already the one extra call this turn is allowed, so
+  // it gets no JSON repair on top: an unreadable retry keeps the first answer.
   const retried = parseOperatorAdviseReply(retryText, offeredIds, maxOperators)
   if (!retried) {
     return keep(
@@ -519,7 +631,7 @@ async function advise(
   // names no step after the screen was shown leaves the first batch in place;
   // replacing it would hand the editor an empty list behind a reply that still
   // claims the step was added.
-  if (retried.proposals.length === 0 && parsed.proposals.length > 0) {
+  if (retried.proposals.length === 0 && parsed.reply.proposals.length > 0) {
     return keep(
       used('The answer after the screenshot named no step, so the first answer was kept.'),
     )

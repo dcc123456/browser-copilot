@@ -34,6 +34,17 @@ beforeEach(() => {
 })
 
 describe('streamModel', () => {
+  it('passes the editor assistant output cap and its continuation budget through', async () => {
+    // The editor's answer is one JSON object built from a 60-operator offer; a
+    // gateway that truncates it at its own default cap leaves valid-looking
+    // half-JSON. Both options must reach `streamCompletion` untouched.
+    await streamModel(httpProfile, { ...call, maxTokens: 8192, continueOnLength: 1 })
+    expect(streamCompletion).toHaveBeenCalledWith(
+      expect.objectContaining({ maxTokens: 8192, continueOnLength: 1 }),
+      {},
+    )
+  })
+
   it('delegates with the profile credentials and headers', async () => {
     const handlers = { onText: vi.fn() }
     await expect(streamModel(httpProfile, call, handlers)).resolves.toEqual(RESULT)

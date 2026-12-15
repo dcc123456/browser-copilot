@@ -455,6 +455,10 @@ export const EDITOR_STRINGS = {
     operatorAiPrunedPorts:
       'Connections the new operator cannot draw were removed: {ports}. Check the flow after this step.',
     operatorAiFailed: 'The assistant could not answer',
+    operatorAiFailedHint:
+      'Nothing on the canvas was changed. The reason above and the raw reply say what went wrong — if it ends mid-object the answer was cut off, so send it again or ask for fewer steps at once.',
+    operatorAiActionFallback:
+      'The answer asked to "{action}", which the assistant does not know, so it was added as a normal append instead.',
     operatorAiBranchAnchor:
       'The selected step branches into several paths. Select one of them and ask again — the assistant will not guess which branch to continue.',
     operatorAiEmptyGraph: 'Add a trigger or a first step before asking the assistant.',
@@ -951,6 +955,9 @@ export const EDITOR_STRINGS = {
     operatorAiPrunedPorts:
       '新算子没有这些输出端口，相关连线已删除：{ports}，请检查该步骤之后的流程。',
     operatorAiFailed: 'AI 助手未能给出结果',
+    operatorAiFailedHint:
+      '画布没有任何改动。上面的原因与「原始回复」说明问题出在哪——如果它停在半个对象处，说明回答被截断了，请重发一次或一次少要几步。',
+    operatorAiActionFallback: '回答要求的动作是「{action}」，助手不认识，已按普通的追加处理。',
     operatorAiBranchAnchor:
       '所选算子分出了多条分支，请选择其中一个分支上的步骤后再问，助手不会替你猜走哪条。',
     operatorAiEmptyGraph: '请先添加触发器或第一个步骤，再让助手补充算子。',

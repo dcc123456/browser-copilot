@@ -243,12 +243,110 @@ describe('runOperatorAdvise', () => {
   })
 
   it('settles an unreadable answer as a failure, so nothing lands', async () => {
+    const prompts: string[] = []
     const result = await runOperatorAdvise(input(), {
       signal: new AbortController().signal,
-      callModel: async () => 'Sure! I would add a New tab block.',
+      callModel: async (prompt) => {
+        prompts.push(prompt)
+        return 'Sure! I would add a New tab block.'
+      },
     })
+    // One repair round-trip is spent before giving up, and no more.
+    expect(prompts).toHaveLength(2)
     expect(result.ok).toBe(false)
     expect(result.proposals).toEqual([])
+  })
+
+  /**
+   * The repair round-trip. A model that answered prose (or half an object) still
+   * knows the answer, so ONE follow-up asks for the same decision as one JSON
+   * object. It runs on the same session, is charged to the same attribution and
+   * honours the same cancellation; a second failure settles exactly as before.
+   */
+  it('asks once more for JSON when the first answer was prose, and lands that one', async () => {
+    const prompts: string[] = []
+    const result = await runOperatorAdvise(input(), {
+      signal: new AbortController().signal,
+      callModel: async (prompt) => {
+        prompts.push(prompt)
+        return prompts.length === 1
+          ? '好的，我会加一个 New tab 算子。'
+          : '{"reply":"已添加","proposals":[{"blockId":"new-tab","data":{"url":"https://www.baidu.com"}}]}'
+      },
+    })
+    expect(prompts).toHaveLength(2)
+    // The repair prompt carries the original request AND the answer that failed.
+    expect(prompts[1]).toContain('打开 https://www.baidu.com')
+    expect(prompts[1]).toContain('好的，我会加一个 New tab 算子。')
+    expect(prompts[1]).toContain('not valid JSON')
+    // The failed answer is quoted as data, not as a turn the model has to obey.
+    expect(prompts[1]).toContain('<previous_answer>')
+    expect(result.ok).toBe(true)
+    expect(result.reply).toBe('已添加')
+    expect(result.proposals.map((proposal) => proposal.blockId)).toEqual(['new-tab'])
+    // `raw` is the answer that LANDED, so the disclosure matches the reply.
+    expect(result.raw).toContain('"已添加"')
+  })
+
+  it('keeps the model original when both answers are unreadable, with an actionable reason', async () => {
+    const answers = ['Sure! I would add a New tab block.', 'Still not JSON, sorry.']
+    const prompts: string[] = []
+    const result = await runOperatorAdvise(input(), {
+      signal: new AbortController().signal,
+      callModel: async (prompt) => {
+        prompts.push(prompt)
+        return answers[Math.min(prompts.length, answers.length) - 1]!
+      },
+    })
+    expect(prompts).toHaveLength(2)
+    expect(result.ok).toBe(false)
+    expect(result.proposals).toEqual([])
+    // The new copy names the cause and the next step, and says the repair ran.
+    expect(result.reason).toContain('did not read as a JSON object even after asking again')
+    expect(result.reason).toContain('Raw reply')
+    // The FIRST answer is the model's own work and stays readable behind "raw".
+    expect(result.raw).toBe(answers[0])
+  })
+
+  it('settles the repair failing outright as the same failure, not as a throw', async () => {
+    const result = await runOperatorAdvise(input(), {
+      signal: new AbortController().signal,
+      callModel: async (prompt) => {
+        if (prompt.includes('<previous_answer>')) throw new Error('The provider timed out.')
+        return 'Sure! I would add a New tab block.'
+      },
+    })
+    expect(result.ok).toBe(false)
+    expect(result.raw).toBe('Sure! I would add a New tab block.')
+    expect(result.reason).toContain('The provider timed out.')
+  })
+
+  it('drops the repair round when the user already pressed stop', async () => {
+    const controller = new AbortController()
+    const prompts: string[] = []
+    await expect(
+      runOperatorAdvise(input(), {
+        signal: controller.signal,
+        callModel: async (prompt) => {
+          prompts.push(prompt)
+          controller.abort()
+          return 'Sure! I would add a New tab block.'
+        },
+      }),
+    ).rejects.toThrow(/Aborted/)
+    expect(prompts).toHaveLength(1)
+  })
+
+  it('lands an unknown action as append and reports the note to the editor', async () => {
+    const result = await runOperatorAdvise(input(), {
+      signal: new AbortController().signal,
+      callModel: async () =>
+        '{"reply":"已添加","action":"add","proposals":[{"blockId":"new-tab","data":{"url":"https://b"}}]}',
+    })
+    expect(result.ok).toBe(true)
+    expect(result.action).toBe('append')
+    expect(result.actionFallback).toBe('add')
+    expect(result.proposals).toHaveLength(1)
   })
 
   it('keeps only ids it actually offered and reports the rest', async () => {
