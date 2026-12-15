@@ -20,6 +20,10 @@ package-lock.json
 # cell grows, which rewrites historical rows that must stay byte-identical.
 memory/index.md
 
+# The 2026-12-14 entry quotes a test run verbatim. Memory entries are frozen
+# once written (AGENTS.md §9), so prettier must not reflow its 70 KB log block.
+memory/2026-12-14.md
+
 # Runner runtime output: gitignored, so CI never sees it — checking it locally
 # makes "local red, CI green" and teaches people to ignore a red gate.
 server/data
