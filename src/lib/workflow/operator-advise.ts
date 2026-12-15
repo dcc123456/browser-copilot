@@ -247,7 +247,9 @@ export interface OperatorScreenshotReport {
  */
 export interface OperatorAdviseResult {
   ok: boolean
-  /** Why nothing came back, when it failed. */
+  /** Why nothing came back, when it failed. Only a failed MODEL CALL has a
+   *  reason: an answer the reader could not recover is a normal reply (see
+   *  {@link unreadable}), because the model still spoke to the user. */
   reason?: string
   /** What to show the user, in their language. */
   reply: string
@@ -255,6 +257,16 @@ export interface OperatorAdviseResult {
    *  disclosure: streamed deltas can be missed, and a refused answer is exactly
    *  what the user needs to read. */
   raw?: string
+  /**
+   * The model answered, but nothing in that answer could be read as a landing.
+   *
+   * `ok` is true and `reply` is the model's own text, because that is what the
+   * user asked to see: the turn reads as a normal assistant message. The flag
+   * only exists so the editor can add the honest footnote — nothing was applied
+   * to the canvas — and so a reloaded transcript keeps the turn normal.
+   * `proposals`, `ops` and `rejected` are always empty when it is set.
+   */
+  unreadable?: true
   /** The model's thinking, as it streamed. Kept so the editor can show it after
    *  the answer lands — during the request it is only on screen. */
   reasoning?: string

@@ -186,18 +186,6 @@ const OPERATOR_ADVISE_CONTINUATIONS = 1
  *  meant to say, so the head is what is quoted. */
 const OPERATOR_ADVISE_REPAIR_ECHO_CAP = 8000
 
-/**
- * Why nothing was added when the answer is not JSON even after the repair round.
- *
- * The one source of this failure the user can act on is named, in that order:
- * a cut answer, then a format the reader could not recover. It is a `reason`
- * shown verbatim in the chat, so it reads as a sentence, not as a code.
- */
-const OPERATOR_ADVISE_UNREADABLE =
-  'The AI replied, but its answer did not read as a JSON object even after asking again, ' +
-  'so nothing was added. The reply may have been cut off or written in the wrong format — ' +
-  'its raw text is under "Raw reply": check whether it ends mid-object, then send the request again.'
-
 /** Base64 payload length to raw bytes; only metadata on a transient attachment. */
 function dataUrlBytes(dataUrl: string): number {
   const comma = dataUrl.indexOf(',')
@@ -393,9 +381,10 @@ function buildOperatorAdviseRepairPrompt(prompt: string, previousAnswer: string)
   ].join('\n')
 }
 
-/** What {@link readAnswer} settles on: a reply that may land, or a readable failure. */
+/** What {@link readAnswer} settles on: a reply that may land, or the model's own
+ *  prose when nothing in the answer could be read as a landing. */
 type OperatorAdviseRead =
-  { ok: true; reply: OperatorAdviseReply; raw: string } | { ok: false; reason: string; raw: string }
+  { ok: true; reply: OperatorAdviseReply; raw: string } | { ok: false; prose: string; raw: string }
 
 /**
  * Read the model's answer, with exactly ONE repair round-trip when it is not
@@ -404,9 +393,14 @@ type OperatorAdviseRead =
  * The model answered — the failure was never "no answer" — so asking it once
  * more for the same decision in the documented shape is cheaper than making the
  * user type the request again. The round runs on the same call, so it shares the
- * attribution, the cancellation signal and the cancellation error; a second
- * unreadable answer settles as an actionable failure that keeps the FIRST
- * answer in `raw`, which is the one the user needs to judge.
+ * attribution, the cancellation signal and the cancellation error.
+ *
+ * When neither answer is readable the turn is NOT an error: the user sees the
+ * model's own words. The FIRST answer wins, because it is what the model chose
+ * to say to the user; the repair answer was demanded in one JSON shape, so
+ * whatever it said instead is an artifact of our salvage attempt, and a repair
+ * call that fails outright leaves the same prose. Nothing lands either way, and
+ * the caller marks the turn `unreadable` so the editor can say so.
  */
 async function readAnswer(
   text: string,
@@ -418,23 +412,18 @@ async function readAnswer(
 ): Promise<OperatorAdviseRead> {
   const first = parseOperatorAdviseReply(text, offeredIds, maxOperators)
   if (first) return { ok: true, reply: first, raw: text }
+  const prose = text.trim()
 
   let repaired: string
   try {
     repaired = await callModel(buildOperatorAdviseRepairPrompt(prompt, text), undefined, onDelta)
-  } catch (error) {
-    // The repair is a second chance, not a second failure mode: a provider that
-    // could not answer it leaves the turn with the original refusal.
-    return {
-      ok: false,
-      reason: `${OPERATOR_ADVISE_UNREADABLE}\n\n${error instanceof Error ? error.message : String(error)}`,
-      raw: text,
-    }
+  } catch {
+    // A repair that could not even be answered is not a second failure mode: the
+    // ask was unreadable, which is already the state this branch settles.
+    return { ok: false, prose, raw: text }
   }
   const second = parseOperatorAdviseReply(repaired, offeredIds, maxOperators)
-  return second
-    ? { ok: true, reply: second, raw: repaired }
-    : { ok: false, reason: OPERATOR_ADVISE_UNREADABLE, raw: text }
+  return second ? { ok: true, reply: second, raw: repaired } : { ok: false, prose, raw: text }
 }
 
 export async function runOperatorAdvise(
@@ -558,10 +547,12 @@ async function advise(
 
   const parsed = await readAnswer(text, prompt, callModel, offeredIds, maxOperators, onDelta)
   if (!parsed.ok) {
+    // A reply, not a failure: `ok` (and so nothing landing) is the only thing
+    // kept from the old shape, and the flag is what lets the editor footnote it.
     return {
-      ok: false,
-      reason: parsed.reason,
-      reply: '',
+      ok: true,
+      unreadable: true,
+      reply: parsed.prose,
       raw: parsed.raw,
       proposals: [],
       rejected: [],

@@ -811,6 +811,57 @@ describe('V-operator-dock: the floating assistant', () => {
     expect(container.textContent).not.toContain('operatorAiAdded')
   })
 
+  it('shows an unreadable answer as prose, with no error and nothing landed', async () => {
+    const prose = 'Sure! I would add a New tab block that opens https://www.baidu.com.'
+    reply = {
+      type: 'workflows.operatorAdvise',
+      data: {
+        ok: true,
+        unreadable: true,
+        reply: prose,
+        raw: prose,
+        proposals: [],
+        rejected: [],
+      },
+    }
+    await render()
+    await ask('打开百度')
+
+    // The model's own words are the turn, readable in place rather than hidden
+    // behind a disclosure.
+    expect(container.textContent).toContain(prose)
+    expect(container.querySelector('details')).toBeNull()
+    // No error treatment: no red title, no failure hint, no error styling.
+    expect(container.textContent).not.toContain('operatorAiFailed')
+    expect(container.textContent).not.toContain('operatorAiFailedHint')
+    expect(container.querySelector('.text-err')).toBeNull()
+    // Honest about the canvas, quietly.
+    expect(container.textContent).toContain('operatorAiUnreadable')
+    // Nothing was landed, so there is nothing to undo.
+    expect(requests).toEqual([])
+    expect(buttonByText('operatorAiUndo')).toBeUndefined()
+  })
+
+  it('keeps a transport failure red even though the model never answered', async () => {
+    reply = {
+      type: 'workflows.operatorAdvise',
+      data: {
+        ok: false,
+        reason: 'The provider timed out.',
+        reply: '',
+        proposals: [],
+        rejected: [],
+      },
+    }
+    await render()
+    await ask('打开百度')
+
+    expect(container.textContent).toContain('The provider timed out.')
+    expect(container.textContent).toContain('operatorAiFailed')
+    expect(container.textContent).not.toContain('operatorAiUnreadable')
+    expect(requests).toEqual([])
+  })
+
   it('says what the canvas refused to place', async () => {
     landing = {
       kind: 'chain',

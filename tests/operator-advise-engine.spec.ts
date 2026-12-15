@@ -242,7 +242,7 @@ describe('runOperatorAdvise', () => {
     })
   })
 
-  it('settles an unreadable answer as a failure, so nothing lands', async () => {
+  it('shows an unreadable answer as the assistant reply, not as a failure', async () => {
     const prompts: string[] = []
     const result = await runOperatorAdvise(input(), {
       signal: new AbortController().signal,
@@ -253,15 +253,24 @@ describe('runOperatorAdvise', () => {
     })
     // One repair round-trip is spent before giving up, and no more.
     expect(prompts).toHaveLength(2)
-    expect(result.ok).toBe(false)
+    // The model DID answer: its own words are the reply, and the turn is a
+    // normal one — the editor must not paint it as an error.
+    expect(result.ok).toBe(true)
+    expect(result.unreadable).toBe(true)
+    expect(result.reply).toBe('Sure! I would add a New tab block.')
+    // Honest about the canvas: nothing may land from this answer.
     expect(result.proposals).toEqual([])
+    expect(result.rejected).toEqual([])
+    expect(result.ops).toBeUndefined()
+    expect(result.raw).toBe('Sure! I would add a New tab block.')
   })
 
   /**
    * The repair round-trip. A model that answered prose (or half an object) still
    * knows the answer, so ONE follow-up asks for the same decision as one JSON
    * object. It runs on the same session, is charged to the same attribution and
-   * honours the same cancellation; a second failure settles exactly as before.
+   * honours the same cancellation; a second failure falls back to the first
+   * answer shown as prose (see the unreadable cases below).
    */
   it('asks once more for JSON when the first answer was prose, and lands that one', async () => {
     const prompts: string[] = []
@@ -288,7 +297,7 @@ describe('runOperatorAdvise', () => {
     expect(result.raw).toContain('"已添加"')
   })
 
-  it('keeps the model original when both answers are unreadable, with an actionable reason', async () => {
+  it('keeps the model original when both answers are unreadable, shown as one normal reply', async () => {
     const answers = ['Sure! I would add a New tab block.', 'Still not JSON, sorry.']
     const prompts: string[] = []
     const result = await runOperatorAdvise(input(), {
@@ -299,16 +308,18 @@ describe('runOperatorAdvise', () => {
       },
     })
     expect(prompts).toHaveLength(2)
-    expect(result.ok).toBe(false)
+    expect(result.ok).toBe(true)
+    expect(result.unreadable).toBe(true)
     expect(result.proposals).toEqual([])
-    // The new copy names the cause and the next step, and says the repair ran.
-    expect(result.reason).toContain('did not read as a JSON object even after asking again')
-    expect(result.reason).toContain('Raw reply')
-    // The FIRST answer is the model's own work and stays readable behind "raw".
+    // The FIRST answer wins: it is what the model said to the user. The repair
+    // round asked for one JSON object, so its failure says nothing new to them.
+    expect(result.reply).toBe(answers[0])
     expect(result.raw).toBe(answers[0])
+    // No user-facing error text rides back on this path at all.
+    expect(result.reason).toBeUndefined()
   })
 
-  it('settles the repair failing outright as the same failure, not as a throw', async () => {
+  it('settles the repair failing outright as the same prose reply, not as a throw', async () => {
     const result = await runOperatorAdvise(input(), {
       signal: new AbortController().signal,
       callModel: async (prompt) => {
@@ -316,9 +327,13 @@ describe('runOperatorAdvise', () => {
         return 'Sure! I would add a New tab block.'
       },
     })
-    expect(result.ok).toBe(false)
+    // The user already has the model's answer in front of them; the repair call
+    // is our own salvage attempt, so its failure is not theirs to deal with.
+    expect(result.ok).toBe(true)
+    expect(result.unreadable).toBe(true)
+    expect(result.reply).toBe('Sure! I would add a New tab block.')
     expect(result.raw).toBe('Sure! I would add a New tab block.')
-    expect(result.reason).toContain('The provider timed out.')
+    expect(result.reason).toBeUndefined()
   })
 
   it('drops the repair round when the user already pressed stop', async () => {

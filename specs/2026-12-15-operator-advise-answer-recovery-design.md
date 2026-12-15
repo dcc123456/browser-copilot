@@ -111,10 +111,33 @@
   只允许一次；截图轮不再叠加修复。
 - **D3 截断**：显式 `maxTokens: provider.maxTokens ?? 4096` + `continueOnLength: 1`
   （`StreamRequest` 已支持，无需改传输层）。
-- **D0 文案**：失败原因改为可操作句子，编辑器新增 `operatorAiFailedHint` 提示行；两份文案均在
-  `src/workflow-editor/i18n.ts` 的 en / zh 同步。
+- **D0 文案（已被 D4 取代）**：最初把失败原因改成可操作句子并新增 `operatorAiFailedHint`；
+  按用户后续要求（见下）该提示行已删除，改为「读不出就展示模型原文、不报错」。
 - 测试：`tests/operator-advise.spec.ts`、`tests/operator-advise-engine.spec.ts`、
   `tests/model-transport.spec.ts`。新增用例在修复前 16 条失败，修复后全绿；既有
   「action 写错即整答作废」用例按新契约改写（未知 action 仍不会覆盖已知 action）。
 - 遗留：修复回合在模型确实不会输出 JSON 时会让每次失败多花一次调用（只一次、不循环）；
   显式 `max_tokens` 对拒绝该参数的网关未经真机验证。
+
+## 9. D4 读不出就展示模型原文（2026-12-15 用户追加要求）
+
+用户原话：「回答读不出json 时 就直接给用户看模型的回答 不要报错」。
+
+- **引擎**：`readAnswer` 的不可读分支不再产出错误文案，而是 `{ ok:false, prose }`；`advise()` 据此
+  返回 `{ ok:true, unreadable:true, reply: <模型原文>, raw, proposals:[], rejected:[], page }`。
+  仍保留**一次**修复回合（它只是抢救落地的机会，不是第二重失败态）；两份答案都不可读时
+  **采用第一份**——那是模型真正对用户说的话，第二份是我们逼出来的一次补答。
+  修复调用本身抛错也不升级为错误态（用户屏幕上已经有答案）。
+- **编辑器**（`OperatorChatDock`）：`unreadable` 回合按**普通助手消息**渲染模型原文（正文可见，
+  不进「原始回复」折叠），下方一行灰色说明「本次回答里没有可落到画布的步骤。」；
+  不调用 `onApply`、不出现 Undo、不显示红色「AI 助手未能给出结果」。`hydrateTurns` 同步该标记，
+  刷新后仍是普通消息。
+- **真实浏览器证据**（Playwright + 未打包 `dist/` + 本地假模型端点，`tmp/` 脚本）：向
+  `workflows.operatorAdvise` 发一次请求，假端点只回散文（「好的，我先帮你在浏览器里打开百度…」）→
+  返回 `{ ok:true, unreadable:true, reply:<该散文>, proposals:[] }`；把端点改成不可达 → 仍是
+  `{ ok:false, reason:"Cannot reach …" }`，错误态保留。
+- **不变的**：真正的失败（没有可用模型 / 密钥错 / 网络错 / 取消）仍是红色错误 + 原因；
+  `operatorAiFailedHint` 已从 en / zh 两侧删除。
+- 测试：`tests/operator-advise-engine.spec.ts`（不可读 → ok+unreadable、第一份原文、修复抛错同论）、
+  `tests/acceptance-operator-chat-dock.spec.tsx`（正文可见、无错误、无落地；传输失败仍红）、
+  `tests/operator-chat-dock-history.spec.tsx`（刷新后仍是普通消息）。

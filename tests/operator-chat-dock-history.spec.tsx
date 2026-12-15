@@ -262,6 +262,33 @@ describe('operator chat history in the dock', () => {
     expect(deletions[0]!.workflowId).toBe('wf-1')
   })
 
+  it('restores an unreadable answer as prose after a reload, not as a failure', async () => {
+    saved = [
+      {
+        id: 'chat-1',
+        workflowId: 'wf-1',
+        title: 'open baidu',
+        createdAt: 1_000,
+        updatedAt: 2_000,
+        turns: [
+          { role: 'user', content: 'open baidu' },
+          {
+            role: 'assistant',
+            content: 'Sure! I would add a New tab block.',
+            raw: 'Sure! I would add a New tab block.',
+            unreadable: true,
+          },
+        ],
+      },
+    ]
+    await render('wf-1')
+    await openDock()
+
+    expect(container.textContent).toContain('Sure! I would add a New tab block.')
+    expect(container.textContent).toContain('operatorAiUnreadable')
+    expect(container.textContent).not.toContain('operatorAiFailed')
+  })
+
   it('does no persistence at all for a workflow that has no id', async () => {
     await render(null)
     await openDock()

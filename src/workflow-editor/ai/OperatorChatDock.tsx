@@ -176,8 +176,14 @@ interface Turn {
   lastRun?: { outcome: string; finishedAt?: number }
   /** The switch was on but the workflow has no recorded finished run. */
   lastRunMissing?: boolean
-  /** An assistant row that reports a failure rather than a landed chain. */
+  /** An assistant row that reports a failure rather than a landed chain. Only a
+   *  model call that never answered is one — an unreadable answer is a normal
+   *  row with `unreadable` set. */
   failed?: boolean
+  /** The model answered, but nothing in the answer could land: the content is its
+   *  own words, shown as a normal reply, with the quiet note that the canvas was
+   *  left alone. */
+  unreadable?: boolean
   /** The `action` the model wrote when it named nothing this build has: the turn
    *  landed as `append`, and the row says so instead of passing it off. */
   actionFallback?: string
@@ -242,6 +248,7 @@ function hydrateTurns(value: unknown[]): Turn[] {
       turn.thinkingSkippedModel = entry.thinkingSkippedModel
     if (typeof entry.observed === 'string') turn.observed = entry.observed
     if (entry.failed === true) turn.failed = true
+    if (entry.unreadable === true) turn.unreadable = true
     if (typeof entry.actionFallback === 'string') turn.actionFallback = entry.actionFallback
     if (entry.lastRunMissing === true) turn.lastRunMissing = true
     if (
@@ -975,6 +982,21 @@ export default function OperatorChatDock({
         })
         return
       }
+      // The model answered but nothing in the answer could be read as a landing.
+      // That is still an answer, so it is shown as one — its own words, visible,
+      // with no error treatment — and the canvas is left alone. It never reaches
+      // onApply: there is nothing to apply.
+      if (data.unreadable) {
+        pushTurn({
+          role: 'assistant',
+          content: data.reply,
+          ...(data.reasoning ? { reasoning: data.reasoning } : {}),
+          ...(data.thinkingSkippedModel ? { thinkingSkippedModel: data.thinkingSkippedModel } : {}),
+          ...(data.page !== undefined ? { page: data.page } : {}),
+          unreadable: true,
+        })
+        return
+      }
       // A multi-operation answer (insert + patch) is applied as one atomic graph
       // by the editor; it never enters the single-chain/held-batch path, which
       // exists to fill ONE chain's page params.
@@ -1344,8 +1366,13 @@ export default function OperatorChatDock({
                 </span>
               </p>
             )}
-            {turn.page === null && !turn.failed && (
+            {turn.page === null && !turn.failed && !turn.unreadable && (
               <p className="mt-1 text-[11px] leading-snug text-faint">{t('operatorAiPageNone')}</p>
+            )}
+            {turn.unreadable && (
+              <p className="mt-1 text-[11px] leading-snug text-faint">
+                {t('operatorAiUnreadable')}
+              </p>
             )}
             {turn.lastRun && (
               <p className="mt-1 flex items-start gap-1 text-[11px] leading-snug text-faint">
@@ -1390,15 +1417,7 @@ export default function OperatorChatDock({
               />
             )}
             {turn.failed && (
-              <>
-                <p className="mt-1 text-[11px] leading-snug text-err">{t('operatorAiFailed')}</p>
-                {/* A refused answer is not a dead end, and the hint is what the
-                    user reads instead of re-typing the request blindly. The raw
-                    text above (when the engine kept it) says which cause it is. */}
-                <p className="mt-1 text-[11px] leading-snug text-faint">
-                  {t('operatorAiFailedHint')}
-                </p>
-              </>
+              <p className="mt-1 text-[11px] leading-snug text-err">{t('operatorAiFailed')}</p>
             )}
           </div>
         ))}
