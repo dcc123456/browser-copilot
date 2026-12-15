@@ -27,11 +27,15 @@ watch or stay hands-off.
 | Chat        | AI side panel      | Reads the page and acts: clicks, fills, scrolls, switches tabs, and runs the whole flow                             | Toolbar icon → ask               |
 | Chat        | Skills             | Turns repeatable know-how into one-tap instructions                                                                 | Type `/` or Skills tab           |
 | Automation  | Workflow editor    | 56 block types; record, AI-generate, or hand-build                                                                  | Workflows → Edit                 |
+| Automation  | Editor clipboard   | Copy blocks between editor windows; hold Space to box-select or add nodes; one button duplicates and shares         | Workflows → Edit                 |
+| Automation  | Loop limits        | Per-While iteration cap (default 50,000); long data loops are no longer mistaken for dead loops                     | Workflows → While loop           |
 | Automation  | Scheduled tasks    | Once / daily / weekly / cron; outputs can chain into the next task                                                  | Tasks tab                        |
 | Automation  | Marketplace        | Publish, search, and install shared workflows                                                                       | More → Marketplace               |
 | Integration | Feishu / Lark      | Push results to groups; DM the bot to run tasks remotely                                                            | Tasks → Feishu/Lark              |
 | Integration | MCP local access   | Let coding agents such as Claude Code drive your real Chrome                                                        | Settings → Local agent access    |
 | Integration | Element picker     | Crosshair to copy CSS / text / HTML                                                                                 | More → Settings → Element picker |
+| Data        | Table columns      | Define the data table's columns once; block forms pick them; loops see the columns from the start                   | Workflows → Edit → Data table    |
+| Data        | Excel headers      | Multi-row and merged headers become column keys                                                                     | Workflows → Parse Excel          |
 | Data        | Local file storage | Conversations, skills, workflows and the whole settings object saved as real files, beyond the browser's 10MB quota | Settings → Storage location      |
 | Data        | Auto-update        | Checks versions, verifies, backs up, and reloads in one click                                                       | Settings → Updates               |
 
@@ -507,6 +511,16 @@ re-runnable automation — a node graph built on a visual canvas, modeled after
   executed actions as a workflow and reuse them without the model in the loop.
 - **Draw it.** Drag blocks from the palette and connect them.
 
+**Saving files.** A **Save to local** step now writes its file for real during
+generation and interactive runs. With no download folder configured, the side
+panel shows a save card: **Choose save location…** opens the system picker from
+that click, **Save to the extension downloads folder** writes into the
+extension's own folder, and an ignored card falls back after 45 seconds. A
+configured download folder is used silently; unattended runs write to the
+extension folder without prompting. The same card covers chat's `save_local`,
+manual runs and node fixes. After you **Skip** the end-of-turn
+save-as-workflow card, the next generation turn offers it again.
+
 **Groups.** Workflows can be filed into groups on the Workflows tab. A group
 header's plus creates a workflow already inside it, selected workflows can be
 batch-moved, and deleting a group deletes the workflows in it — the
@@ -529,6 +543,27 @@ condition can therefore test "variable `a` equals `是`" or "variable `a` equals
 variable `b`", and a **While loop** re-reads those operands before every
 iteration, so a body that changes them affects the next check. Older `{{a}}`
 operands keep working.
+
+**Loops and limits.** A **While loop** repeats up to 50,000 iterations by
+default; its **Max iterations** field sets a different cap per block (0 keeps
+the default), and hitting the cap fails the node with the effective limit
+named. The dead-loop guard counts 2,000 steps per walk of a segment instead of
+across the whole run, so a loop body resets each iteration and long data loops
+can finish; a real cycle — a main-chain loop, a cycle inside a loop body, or a
+loop block re-entered through its after port — is still stopped as a suspected
+dead loop.
+
+**Tables and files.** **Parse Excel** reads `.xlsx` / `.csv` from a picked
+file, a variable, or a path inside the download folder. With **Header rows**
+above 1 it expands merged header cells and lets blank cells inherit the level
+above, and **Key style** turns the levels into joined paths (for example
+`收入项/固定工资/基本工资`), the innermost level, or nested objects; the
+default single header row keeps older output unchanged. A download-folder path
+that misses now says why — no folder configured, a folder permission the
+browser no longer honours, or a download still being written — waits up to 10
+seconds for an in-flight download, falls back to a unique same-named file
+inside the scanned folders, and lists every match instead of guessing between
+several. The extension and the Runner share the parser and these path rules.
 
 **Precision targeting.** A built-in element picker generates a CSS or XPath
 selector for any target — hover to highlight, click to lock, walk up or down
@@ -560,6 +595,18 @@ step does not have to be described by hand. While a run is live the bar's run
 button is replaced by **Stop run** in the same place and returns when the
 record finishes. A workflow can declare a goal, and a verification run reports
 whether it was reached without AI takeover.
+
+**Copying and selecting blocks.** A block's copy button now duplicates it beside
+the source in this panel **and** puts it on the editor-wide clipboard, so
+`Ctrl/Cmd+V` can paste it into another workflow editor window. Multi-selection
+is a pure copy: `Ctrl/Cmd+C` or the toolbar's copy-selection button writes the
+selection without adding a duplicate here. A paste gets fresh ids, keeps the
+connections inside the copied cluster, centres it in the receiving window's
+viewport and is one undo away; the system clipboard is untouched. Hold
+**Space** and drag to box-select — the band may start over a node or a
+connector — or click nodes to add or remove them; **Shift** no longer selects.
+`Ctrl/Cmd+C` copies selected blocks even when a parameter field has focus,
+unless text is actually highlighted; with nothing selected it shows a hint.
 
 A JavaScript code step hands its result to later blocks only through **named
 variables**: `return`, a bare expression and `automaNextBlock()` fill
@@ -593,6 +640,12 @@ AI-agent block.
   `Ctrl+Shift+E`), **context menu**, or **when a page whose URL matches a
   pattern is opened**.
 
+Where a workflow runs is decided by its own visible navigation blocks and the
+tab you have open; a hidden per-workflow site allowlist no longer refuses a run
+on another site. The informational same-origin hint and the unanchored-page
+warning remain, and old workflows that still carry `settings.pageContext` load
+without it.
+
 **Watching runs.** The History tab's activity board shows running and finished
 runs for workflows and tasks alike — live progress, per-block logs, debug
 mode, and mid-run cancellation. The Workflows tab shows each workflow's
@@ -600,10 +653,13 @@ last-run status, and a failed run deep-links straight to its log. The editor's
 **Logs** panel deletes records one at a time (checkboxes plus a batch bar with
 select-all and delete-selected; running rows stay read-only), copies the whole
 log out as text, and its variable viewer is readable, resettable and
-expandable — the run inspector copies a single variable's value too. Debug runs
-no longer keep a full variable bag per block: bulk data URLs are shed, long
-strings and oversized bags are truncated, a run caps at 500 steps, and finished
-runs older than the newest three drop their variables.
+expandable — the run inspector copies a single variable's value too. Log lines
+are kept whole: operator results, OCR/form previews and failed-condition
+excerpts are no longer cut at 80/120/200 characters, and the run-log text
+budget is 1 MB (a single larger text is marked capped). Debug runs no longer
+keep a full variable bag per block: bulk data URLs are shed, long strings and
+oversized bags are truncated, a run caps at 500 steps, and finished runs older
+than the newest three drop their variables.
 
 **Failure retry.** Two levels:
 
@@ -1041,6 +1097,15 @@ webhooks, Docker deployment, and a web console.
   "no actionable tab in the panel's window" instead of reaching into another
   window.
 - Page text capped at ~12,000 characters; truncation is reported to the model.
+- Workflow run logs keep up to 1 MB of text per run; a single larger text is
+  marked `run log capped`, and a run still caps at 500 steps.
+- Data table columns are names only; Automa's column types are not carried.
+- The dead-loop guard allows 2,000 steps per segment walk; a legitimate loop
+  that needs more fails as a suspected dead loop. A While loop defaults to
+  50,000 iterations unless a per-block cap is set.
+- Holding Space only starts box selection when focus is not in a text field;
+  click the canvas first. A block's copy button duplicates it at +40/+40, and
+  copying a multi-selection adds nothing to the current panel.
 - **Chat tasks have no round budget.** A long task keeps running until the
   model finishes or you press Stop. A goal completes only on an explicit
   `goal_complete` declaration with locatable evidence, so an unfinished task

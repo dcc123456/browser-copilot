@@ -4,6 +4,111 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.25] - 2026-12-15
+
+### Added — Copy blocks across editor windows, and select with Space
+
+The workflow editor now has its own block clipboard. `Ctrl/Cmd+C` or the
+toolbar's copy-selection button copies the selection, and `Ctrl/Cmd+V` pastes
+it — in the same or another workflow editor window — with fresh ids, the
+connections that live inside the copied cluster, the cluster centred in the
+receiving viewport and one undo away; the system clipboard stays untouched. A
+block's copy button now both drops a duplicate beside its source here and
+shares the block, replacing the two buttons that were both labelled Copy;
+copying a multi-selection remains a pure copy. Hold **Space** to draw a
+selection box (now also when the drag starts over a node or connector) or
+click nodes to add or remove them; **Shift** no longer selects.
+`Ctrl/Cmd+C` keeps the selected blocks even when a parameter field has focus,
+unless text is actually highlighted, and hints when nothing is selected.
+
+### Added — Data table columns can be defined and picked
+
+The **Data table** tab has a **Table columns** area: add, rename (trimmed and
+deduped) and remove columns, or adopt a name a block already writes. Block
+forms that write to the table — insert-to-column, insert-data columns,
+data-mapping source attributes, log-data columns, screenshot columns and
+webhook response columns — offer those names as a pick-list while still
+accepting a typed name. Delete data becomes a real dropdown once columns exist
+(including **All columns**) and keeps a legacy name visible. Both hosts seed
+the defined columns into the first `dataTable` row at run start, so loop-data,
+the variables view and exports see them before any writer runs; saves, imports
+and version snapshots carry the list. Column names only — Automa's column
+types are not ported.
+
+### Added — Parse Excel reads multi-row and merged headers
+
+**Parse Excel** gains **Header rows** (1–10), **Key style** (full path per
+level, innermost level only, or nested objects) and **Key separator**. Merged
+header cells are expanded and blank cells inherit the level above, so a parent
+written once or merged across columns still names every column it covers; keys
+stay unique by gaining a parent level and then a numeric suffix. With the
+default one-row header the output is unchanged. Both hosts share the parser;
+the block form, operator schema, requirement checks, palette text and built-in
+generator guide describe the new fields.
+
+### Added — A per-block While loop cap
+
+**While loop** now defaults to 50,000 iterations instead of 1,000, with a
+**Max iterations** field on the block to override it (0 keeps the default).
+Going past the cap fails the node with the effective limit in the error and
+does not follow **end**.
+
+### Changed — Run logs keep their text whole
+
+Line-level caps are gone from both executors and the condition runtime: result
+lines, OCR/form previews and failed-condition excerpts are no longer cut at
+80/120/200 characters. Run-log text has its own 1 MB budget instead of sharing
+the 8 KB variable-bag budget, so page bodies and error stacks are written and
+read back whole; a single text past 1 MB is still marked capped. The 500-step
+cap, debug-variable limits (32 KB / 200 names / newest 3 runs) and 1.5 MB key
+budget are unchanged.
+
+### Changed — Workflows run where their visible navigation takes them
+
+The hidden target-site allowlist (`settings.pageContext`), the `WRONG_ORIGIN` /
+`WRONG_PAGE` gate and the page-context reanchor repair are removed. Old
+workflows carrying the key still load and drop it on the next save without a
+schema bump. The same-origin hint and the unanchored-page warning remain.
+
+### Fixed — Save to local writes files during generation, and the save card returns each turn
+
+In workflow-generation mode **Save to local** now runs inline and writes the
+file, so a later step can consume it and its output variable is real. With no
+download folder configured, the panel shows a save card whose **Choose save
+location…** button opens the system picker from that click, alongside **Save to
+the extension downloads folder**; an ignored card falls back after 45 seconds.
+A configured download folder wins silently, unattended runs write to the
+extension folder without prompting, and the same card covers chat's
+`save_local`, manual runs and node fixes. A save-as-workflow card dismissed
+with **Skip** is offered again on the next generation turn; repeated done
+events in one turn still prompt once.
+
+### Fixed — Long legitimate loops no longer trip the dead-loop guard
+
+The 2,000-step guard is counted per walk of a segment (each loop-body iteration
+resets it) instead of across the whole run, so a loop over thousands of rows
+with a multi-step body can finish. Real cycles — the main chain, a loop body,
+or a loop block re-entered through its after port — still fail as "step limit
+exceeded, suspected dead loop".
+
+### Fixed — Download-folder file paths name why they missed
+
+A file-path lookup that misses now names the cause and what was scanned
+instead of "no matching file": no configured folder, a folder permission the
+browser no longer honours, or a download still being written. The worker no
+longer pre-checks `queryPermission` (it falsely reported denied for folders
+that were readable), a unique same-named file inside the scanned roots is
+used, several matches are listed rather than guessed, and an in-flight
+download gets up to ten seconds (cancellable) before the failure. The Runner
+waits and reports the same way.
+
+### Fixed — Delegated sub-agent cards stay in their round
+
+After a post-turn transcript refresh, panel-only `[agent]` tool cards are
+re-inserted after the last restored parent tool entry (falling back to before
+the last assistant segment when no parent tool entry survived) instead of
+being appended under the final answer.
+
 ## [0.6.24] - 2026-12-06
 
 ### Added — Either side of a comparison can be a variable
