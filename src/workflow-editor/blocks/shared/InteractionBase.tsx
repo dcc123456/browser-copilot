@@ -110,9 +110,13 @@ export default function InteractionBase({
           <SelectorField
             data={data}
             selector={selector}
-            onSelector={(sel) => onChange({ selector: sel })}
+            // Any manual edit or dialect switch drops the text pin: it was
+            // recorded against the picked text's match set, so it means
+            // nothing once the locator or dialect changed.
+            onSelector={(sel) => onChange({ selector: sel, matchIndex: null })}
             findBy={findBy}
-            onFindBy={(v) => onChange({ findBy: v })}
+            onFindBy={(v) => onChange({ findBy: v, matchIndex: null })}
+            onMatchIndex={(matchIndex) => onChange({ matchIndex })}
             multiple={bool(data, 'multiple') || pickAllMatches}
           />
 

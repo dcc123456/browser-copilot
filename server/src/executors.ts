@@ -107,6 +107,21 @@ function richTargetOf(data: Record<string, unknown>): Target | undefined {
 function targetFrom(data: Record<string, unknown>): Target {
   const selector = sel(data)
   const rich = richTargetOf(data)
+  if (data['findBy'] === 'text') {
+    // Mirror of the extension: the field holds literal text, not CSS; a pinned
+    // `matchIndex` becomes the spec's `nth` so repeated identical texts stay
+    // individually selectable (see the extension's targetFrom).
+    const fallbacks = rich
+      ? [rich.primary, ...rich.fallbacks].filter(
+          (spec) => !(spec.how === 'text' && spec.value === selector),
+        )
+      : []
+    const pinned = data['matchIndex']
+    const primary: TargetSpec = { how: 'text', value: selector }
+    // typeof-guarded mirror of the extension: null clears the pin.
+    if (typeof pinned === 'number' && Number.isInteger(pinned) && pinned >= 0) primary.nth = pinned
+    return { primary, fallbacks }
+  }
   if (data['findBy'] === 'xpath') {
     const fallbacks = rich ? [rich.primary, ...rich.fallbacks] : []
     return { primary: { how: 'css', value: `xpath:${selector}` }, fallbacks }
@@ -618,7 +633,19 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
   ): string {
     return `(() => {
       const selector = ${JSON.stringify(selector)}
-      const nodes = selector ? Array.from(document.querySelectorAll(selector)) : []
+      let nodes = []
+      if (selector) {
+        const hasText = /:has-text\\(\\s*("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*')\\s*\\)$/.exec(selector)
+        if (hasText && hasText.index > 0) {
+          const base = selector.slice(0, hasText.index)
+          const needle = hasText[1].slice(1, -1).replace(/\\\\(.)/g, '$1').toLowerCase()
+          nodes = Array.from(document.querySelectorAll(base)).filter((el) =>
+            ((el.innerText || el.textContent) || '').toLowerCase().includes(needle),
+          )
+        } else {
+          try { nodes = Array.from(document.querySelectorAll(selector)) } catch { nodes = [] }
+        }
+      }
       if (nodes.length === 0) return []
       const picked = ${multiple} ? nodes : nodes.slice(0, 1)
       return picked.map((node) => {
@@ -684,7 +711,16 @@ export function createExecutors(deps: ExecutorDeps): Record<string, BlockExecuto
     } else if (source === 'html') {
       const code = `(() => {
         const selector = ${JSON.stringify(selector)}
-        const el = selector ? document.querySelector(selector) : document.documentElement
+        if (!selector) return document.documentElement.outerHTML
+        const hasText = /:has-text\\(\\s*("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*')\\s*\\)$/.exec(selector)
+        if (hasText && hasText.index > 0) {
+          const base = selector.slice(0, hasText.index)
+          const needle = hasText[1].slice(1, -1).replace(/\\\\(.)/g, '$1').toLowerCase()
+          const el = Array.from(document.querySelectorAll(base)).find((c) =>
+            ((c.innerText || c.textContent) || '').toLowerCase().includes(needle))
+          return el ? el.outerHTML : ''
+        }
+        const el = document.querySelector(selector)
         return el ? el.outerHTML : ''
       })()`
       const html = await driver.execJs(code, {}, ctx.tabId)

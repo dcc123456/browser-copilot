@@ -59,7 +59,22 @@ interface ElementReadResult {
  */
 function readElementTextInPage(selector: string): ElementReadResult {
   try {
-    const el = document.querySelector(selector)
+    // Same `:has-text` fallback as the get-text read: native querySelector
+    // throws on the Playwright-style suffix, so split and filter in JS.
+    const hasText = /:has-text\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)$/.exec(selector)
+    let el: Element | null = null
+    if (hasText && hasText.index > 0) {
+      const base = selector.slice(0, hasText.index)
+      const needle = (hasText[1] ?? '').slice(1, -1).replace(/\\(.)/g, '$1').toLowerCase()
+      el =
+        Array.from(document.querySelectorAll(base)).find((candidate) =>
+          ((candidate as HTMLElement).innerText || candidate.textContent || '')
+            .toLowerCase()
+            .includes(needle),
+        ) ?? null
+    } else {
+      el = document.querySelector(selector)
+    }
     if (!el) return { exists: false, text: '' }
     const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
     return { exists: true, text }

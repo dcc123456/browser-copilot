@@ -31,8 +31,13 @@
  *    it and answers an unknown action — the readiness gate would then read
  *    "element absent" forever, and every strict-mode step would time out
  *    waiting for an element that was on the page the whole time.
+ * 10: CSS resolvers understand a trailing Playwright-style `:has-text("…")`
+ *    text qualifier (the picker's "Include innerText" option). A build-9
+ *    kernel hands it to `querySelectorAll`, which throws on the unknown
+ *    pseudo — every probe and action would report the selector matching
+ *    nothing, and the step would fail on an element that is on the page.
  *
  * @module inpage/kernel-version
  */
 
-export const KERNEL_VERSION = 9
+export const KERNEL_VERSION = 10

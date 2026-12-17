@@ -28,6 +28,7 @@ export default function ElSelectorActions({
   multiple = false,
   onSelector,
   onFindBy,
+  onMatchIndex,
   onMessage,
 }: {
   selector: string
@@ -36,6 +37,8 @@ export default function ElSelectorActions({
   onSelector: (selector: string) => void
   /** The picker's dialect may differ from the field's (its card switches mode). */
   onFindBy?: (findBy: 'cssSelector' | 'xpath' | 'text') => void
+  /** Text-mode pin from the picker (null clears it — every dialect change). */
+  onMatchIndex?: (matchIndex: number | null) => void
   /** Optional toast-style callback for verify results. */
   onMessage?: (text: string, kind: 'ok' | 'error') => void
 }) {
@@ -62,6 +65,8 @@ export default function ElSelectorActions({
           // update as the value it describes.
           if (result.findBy !== findBy) onFindBy?.(result.findBy)
           onSelector(result.selector)
+          // The pin only exists for a text pick; anything else clears it.
+          onMatchIndex?.(result.matchIndex ?? null)
         } else reportFailure(result)
         return
       }
@@ -81,7 +86,18 @@ export default function ElSelectorActions({
       }
       reportFailure(result)
     },
-    [findBy, multiple, selector, locale, onSelector, onFindBy, onMessage, bt, reportFailure],
+    [
+      findBy,
+      multiple,
+      selector,
+      locale,
+      onSelector,
+      onFindBy,
+      onMatchIndex,
+      onMessage,
+      bt,
+      reportFailure,
+    ],
   )
 
   return (

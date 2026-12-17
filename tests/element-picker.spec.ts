@@ -399,6 +399,137 @@ describe('element picker: text find-by', () => {
   })
 })
 
+describe('element picker: pinning one of several identical texts', () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <ul>
+        <li><button class="dup" data-i="1">Buy</button></li>
+        <li><button class="dup" data-i="2">Buy</button></li>
+        <li><button class="dup" data-i="3">Buy</button></li>
+      </ul>
+    `
+  })
+  const dupButtons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('button.dup'))
+
+  it('keeps the text in the field and commits the aimed index', async () => {
+    await mount({ findBy: 'text' })
+
+    dispatchMouse(dupButtons()[1]!, 'mousemove')
+
+    // The field cannot pin text positionally, so it keeps the text and the
+    // stepper counts the group instead.
+    expect(selectorText()).toBe('Buy')
+    expect(matchLabel()).toBe('Match 2 of 3')
+    expect(field('[data-role="count"]').textContent).toContain('Matches 3 elements')
+
+    dispatchKey('Enter')
+
+    expect(results()).toEqual([
+      {
+        type: 'picker:result',
+        pickerId: 'p1',
+        selector: 'Buy',
+        findBy: 'text',
+        multiple: false,
+        matchIndex: 1,
+      },
+    ])
+  })
+
+  it('follows the stepper to another duplicate before committing', async () => {
+    await mount({ findBy: 'text' })
+    dispatchMouse(dupButtons()[0]!, 'mousemove')
+    expect(matchLabel()).toBe('Match 1 of 3')
+
+    dispatchMouse(field('[data-act="next-match"]'), 'click')
+    expect(matchLabel()).toBe('Match 2 of 3')
+    expect(selectorText()).toBe('Buy')
+
+    dispatchKey('Enter')
+
+    expect(results()[0]).toMatchObject({ matchIndex: 1, selector: 'Buy' })
+  })
+
+  it('commits no pin when the text is unique', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<p id="solo">Checkout total</p>')
+    await mount({ findBy: 'text' })
+
+    dispatchMouse(document.getElementById('solo')!, 'mousemove')
+    expect(matchNav().style.display).toBe('none')
+
+    dispatchKey('Enter')
+
+    const [result] = results()
+    expect(result).toMatchObject({ selector: 'Checkout total', findBy: 'text' })
+    expect(result).not.toHaveProperty('matchIndex')
+  })
+})
+
+describe('element picker: Include innerText (CSS text qualifier)', () => {
+  const innerTextBox = () =>
+    card()?.querySelector<HTMLInputElement>('[data-opt="innerText"]') as HTMLInputElement
+
+  it('appends a :has-text clause to the CSS selector when checked', async () => {
+    await mount()
+    dispatchMouse(document.getElementById('buy')!, 'mousemove')
+    expect(selectorText()).toBe('#buy')
+
+    const box = innerTextBox()
+    box.checked = true
+    box.dispatchEvent(new Event('change'))
+
+    expect(selectorText()).toBe('#buy:has-text("Buy")')
+    // The decorated selector still verifies its own single match.
+    expect(field('[data-role="count"]').textContent).toContain('Matches 1 element')
+    expect(confirmBtn().disabled).toBe(false)
+  })
+
+  it('discriminates repeated rows by their copy', async () => {
+    document.body.innerHTML = `
+      <ul>
+        <li><button class="dup">Buy now</button></li>
+        <li><button class="dup">Sell now</button></li>
+      </ul>
+    `
+    await mount()
+    // The bare class matches both rows; the qualifier narrows to the aimed one.
+    dispatchMouse(document.querySelectorAll('button.dup')[1]!, 'mousemove')
+
+    const box = innerTextBox()
+    box.checked = true
+    box.dispatchEvent(new Event('change'))
+
+    expect(selectorText()).toContain(':has-text("Sell now")')
+    expect(field('[data-role="count"]').textContent).toContain('Matches 1 element')
+  })
+
+  it('drops the clause again when unchecked', async () => {
+    await mount()
+    dispatchMouse(document.getElementById('buy')!, 'mousemove')
+
+    const box = innerTextBox()
+    box.checked = true
+    box.dispatchEvent(new Event('change'))
+    box.checked = false
+    box.dispatchEvent(new Event('change'))
+
+    expect(selectorText()).toBe('#buy')
+  })
+
+  it('escapes quotes in the innerText clause', async () => {
+    document.body.innerHTML = '<button id="q">Say "hi" now</button>'
+    await mount()
+    dispatchMouse(document.getElementById('q')!, 'mousemove')
+
+    const box = innerTextBox()
+    box.checked = true
+    box.dispatchEvent(new Event('change'))
+
+    expect(selectorText()).toBe('#q:has-text("Say \\"hi\\" now")')
+    expect(field('[data-role="count"]').textContent).toContain('Matches 1 element')
+  })
+})
+
 describe('element picker: the click-free hint', () => {
   it('appears with the first element aimed at', async () => {
     await mount()

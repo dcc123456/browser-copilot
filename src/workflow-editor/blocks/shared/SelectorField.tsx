@@ -33,6 +33,8 @@ export interface SelectorFieldProps {
   placeholder?: string
   /** Pass-through to the picker (multi-element pick mode). */
   multiple?: boolean
+  /** Text-mode pin (block data `matchIndex`); null clears it. */
+  onMatchIndex?: (matchIndex: number | null) => void
   /** Block data for the conversation-locator hint (targetSummary); omit for nested records. */
   data?: Record<string, unknown>
   /** Render the conversation-locator hint. Default true (when `data` is given). */
@@ -48,6 +50,7 @@ export default function SelectorField({
   label,
   placeholder,
   multiple = false,
+  onMatchIndex,
   data,
   showLocatorHint = true,
 }: SelectorFieldProps) {
@@ -108,6 +111,7 @@ export default function SelectorField({
           multiple={multiple}
           onSelector={onSelector}
           onFindBy={onFindBy}
+          onMatchIndex={onMatchIndex}
           onMessage={reportVerify}
         />
       </div>

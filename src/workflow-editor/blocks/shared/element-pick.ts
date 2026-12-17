@@ -41,6 +41,8 @@ interface PickerReply {
   findBy?: string
   count?: number
   verified?: boolean
+  /** 0-based text pin (see PickedElement.matchIndex). */
+  matchIndex?: number
 }
 
 type PickerOutcome =
@@ -159,7 +161,15 @@ export async function requestElementPick(
   // A result without a selector is the same as no pick; reporting it as
   // `cancelled` keeps the caller's silence-on-Escape rule intact.
   if (!reply.selector) return { ok: false, failure: 'cancelled' }
-  return { ok: true, selector: reply.selector, findBy: findByOf(reply) }
+  const pinned = Number(reply.matchIndex)
+  return {
+    ok: true,
+    selector: reply.selector,
+    findBy: findByOf(reply),
+    ...(Number.isInteger(pinned) && pinned >= 0 && findByOf(reply) === 'text'
+      ? { matchIndex: pinned }
+      : {}),
+  }
 }
 
 /** Count how many elements a selector matches on the page right now. */

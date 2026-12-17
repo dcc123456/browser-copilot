@@ -5,7 +5,7 @@ import type { RunDriver } from '../src/driver'
 import type { RunnerConfig } from '../src/config'
 import { createExecutors } from '../src/executors'
 import type { WorkflowExecCtx } from '../../src/background/workflow-engine/executors'
-import type { OpResult } from '../../src/lib/ops'
+import type { OpResult, Target } from '../../src/lib/ops'
 import { CODE_NODE_HELPERS } from '../../src/lib/workflow/code-node-helpers'
 
 const OP_BASE = { found: false, frameUrl: '', isTopFrame: true }
@@ -543,5 +543,85 @@ describe('server executors', () => {
     await expect(registry['loop-breakpoint']!({ loopId: 'l1' }, makeCtx())).rejects.toMatchObject({
       name: 'LoopBreakpointError',
     })
+  })
+
+  /**
+   * Mirror of the extension's targetFrom: a Text pick of one of several
+   * identical texts carries `matchIndex`, and the op sent to the kernel must
+   * hold it as the text spec's `nth` (null/junk clears the pin — Number(null)
+   * is 0 and would silently pin the first match).
+   */
+  it('click sends the pinned text spec with nth to the kernel', async () => {
+    const driver = makeDriverStub() as unknown as Record<string, unknown>
+    const execOp = vi.fn(async (_op: unknown, _tabId?: number) => ({
+      ...OP_BASE,
+      ok: true,
+      note: 'ok',
+    }))
+    driver['execOp'] = execOp
+    const registry = createExecutors(makeDeps(driver as unknown as RunDriver))
+    const ctx = makeCtx()
+
+    await registry['click']!({ findBy: 'text', selector: 'Buy', matchIndex: 2 }, ctx)
+    expect((execOp.mock.lastCall?.[0] as { target: Target }).target.primary).toEqual({
+      how: 'text',
+      value: 'Buy',
+      nth: 2,
+    })
+
+    await registry['click']!({ findBy: 'text', selector: 'Buy', matchIndex: null }, ctx)
+    expect((execOp.mock.lastCall?.[0] as { target: Target }).target.primary).toEqual({
+      how: 'text',
+      value: 'Buy',
+    })
+  })
+
+  /**
+   * The get-text read ships `:has-text("…")` selectors (the picker's Include
+   * innerText): native querySelectorAll throws on the pseudo, so the generated
+   * JS must split the clause and filter by rendered text. The driver stub here
+   * really evaluates the injected code, so this proves the emitted script
+   * parses AND filters — the filter only needs document.querySelectorAll.
+   */
+  it('get-text filters a :has-text selector in the generated read script', async () => {
+    // Playwright's evaluate returns the EXPRESSION's value; the shared stub
+    // would need `return (${code})` semantics, so this test ships its own —
+    // which proves the emitted script parses and filters (the filter only
+    // needs document.querySelectorAll).
+    const driver = makeDriverStub() as unknown as Record<string, unknown>
+    driver['execJs'] = async (code: string) => {
+      try {
+        return { ...OP_BASE, ok: true, data: new Function(`"use strict";\nreturn (${code})`)() }
+      } catch (error) {
+        return { ...OP_BASE, ok: false, error: String(error) }
+      }
+    }
+    const registry = createExecutors(makeDeps(driver as unknown as RunDriver))
+    const fakeRows: { innerText: string; textContent?: string }[] = [
+      { innerText: 'Alpha' },
+      { innerText: 'Beta' },
+    ]
+    const querySelectorAll = vi.fn(() => fakeRows)
+    ;(globalThis as unknown as Record<string, unknown>).document = { querySelectorAll }
+    try {
+      const ctx = makeCtx()
+      await registry['get-text']!(
+        { findBy: 'cssSelector', selector: '#row:has-text("Beta")', multiple: false },
+        ctx,
+      )
+      expect(ctx.variables['lastText']).toBe('Beta')
+
+      // An escaping round trip: the quoted copy unescapes before comparing.
+      querySelectorAll.mockReset()
+      querySelectorAll.mockReturnValue([{ innerText: 'Say "hi"', textContent: '' }])
+      const quoted = makeCtx()
+      await registry['get-text']!(
+        { findBy: 'cssSelector', selector: 'p:has-text("Say \\"hi\\"")', multiple: false },
+        quoted,
+      )
+      expect(quoted.variables['lastText']).toBe('Say "hi"')
+    } finally {
+      delete (globalThis as unknown as Record<string, unknown>).document
+    }
   })
 })

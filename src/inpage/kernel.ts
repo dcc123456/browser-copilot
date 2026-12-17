@@ -397,10 +397,39 @@ export function runOp(op: Op): OpResult {
     return /^([(/@]|id\()/.test(trimmed) ? trimmed : null
   }
 
+  /**
+   * Trailing Playwright-style text qualifier: `base:has-text("needle")`.
+   * The element picker's "Include innerText" option emits this shape so a CSS
+   * selector can discriminate repeated rows by their visible copy. Native
+   * `querySelectorAll` rejects `:has-text` outright, so every CSS query site
+   * splits it off here and applies the text filter in JS. Only the trailing
+   * form is recognized (what the picker builds and what the docs advertise);
+   * quoting follows the CSS functional-pseudo grammar: `'` or `"`, `\"`/`\\`
+   * escapes.
+   */
+  const HAS_TEXT_SUFFIX = /:has-text\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)$/
+  function hasTextOf(selector: string): { base: string; needle: string } | null {
+    const match = HAS_TEXT_SUFFIX.exec(selector)
+    if (!match || match.index === 0) return null
+    const raw = (match[1] ?? '').slice(1, -1)
+    const needle = raw.replace(/\\(.)/g, '$1')
+    if (!needle) return null
+    return { base: selector.slice(0, match.index), needle }
+  }
+  /** `:has-text` semantics (Playwright): rendered text CONTAINS the needle, case-insensitive. */
+  function elementHasText(element: Element, needle: string): boolean {
+    return visibleText(element).toLowerCase().includes(needle.toLowerCase())
+  }
+
   /** Query every open root (document + open shadow roots). */
   function safeQuery(selector: string): Element[] {
     const xpath = xpathExpressionOf(selector)
     if (xpath !== null) return xpathInRoots(openRoots(), xpath)
+    const hasText = hasTextOf(selector)
+    if (hasText)
+      return querySelectorIn(openRoots(), hasText.base).filter((element) =>
+        elementHasText(element, hasText.needle),
+      )
     return querySelectorIn(openRoots(), selector)
   }
 
@@ -473,6 +502,13 @@ export function runOp(op: Op): OpResult {
         // (Automa blocks can set findBy='xpath'); resolve them via evaluate.
         if (spec.value.startsWith('xpath:')) {
           return xpathInRoots(roots, spec.value.slice('xpath:'.length))
+        }
+        {
+          const hasText = hasTextOf(spec.value)
+          if (hasText)
+            return querySelectorIn(roots, hasText.base).filter((element) =>
+              elementHasText(element, hasText.needle),
+            )
         }
         return querySelectorIn(roots, spec.value)
       case 'role': {

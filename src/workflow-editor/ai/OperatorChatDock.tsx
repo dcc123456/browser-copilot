@@ -882,7 +882,14 @@ export default function OperatorChatDock({
       cursor += 1
       return {
         ...proposal,
-        data: { ...proposal.data, selector: element.selector.trim(), findBy: element.findBy },
+        data: {
+          ...proposal.data,
+          selector: element.selector.trim(),
+          findBy: element.findBy,
+          // Carry the text pin into the landed node (see targetFrom → nth);
+          // absent pins leave the previous data shape untouched.
+          ...(element.matchIndex !== undefined ? { matchIndex: element.matchIndex } : {}),
+        },
       }
     })
     const used = new Set(available.slice(0, cursor))
@@ -915,7 +922,11 @@ export default function OperatorChatDock({
       if (problem) toast(bt(problem), 'error')
       return
     }
-    const element: PickedElement = { selector: result.selector, findBy: result.findBy }
+    const element: PickedElement = {
+      selector: result.selector,
+      findBy: result.findBy,
+      ...(result.matchIndex !== undefined ? { matchIndex: result.matchIndex } : {}),
+    }
     setPicked((current) => [...current, element])
     pushTurn({
       role: 'user',
@@ -1454,6 +1465,8 @@ export default function OperatorChatDock({
                     onChange={(event) =>
                       updatePick(index, {
                         findBy: event.target.value as PickedElement['findBy'],
+                        // The pin belongs to the picked dialect's match set.
+                        matchIndex: undefined,
                       })
                     }
                     value={element.findBy}
@@ -1465,7 +1478,14 @@ export default function OperatorChatDock({
                   <input
                     aria-label={t('operatorAiPickShort')}
                     className="min-w-0 flex-1 rounded border border-border bg-panel px-1 py-0.5 text-[11px] text-ink focus:border-border-strong focus:outline-none"
-                    onChange={(event) => updatePick(index, { selector: event.target.value })}
+                    onChange={(event) =>
+                      updatePick(index, {
+                        selector: event.target.value,
+                        // A hand-typed locator no longer matches what the
+                        // picker counted; the pin means nothing (see base form).
+                        matchIndex: undefined,
+                      })
+                    }
                     spellCheck={false}
                     value={element.selector}
                   />

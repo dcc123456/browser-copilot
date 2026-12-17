@@ -176,6 +176,12 @@ export interface OperatorPageRead extends OperatorPageRef {
 export interface PickedElement {
   selector: string
   findBy: 'cssSelector' | 'xpath' | 'text'
+  /**
+   * 0-based pin within the repeated-text match set, committed when Text mode
+   * found several elements saying the same thing. Only meaningful with
+   * `findBy: 'text'`; replay records it as the kernel text spec's `nth`.
+   */
+  matchIndex?: number
 }
 
 /**
@@ -1122,12 +1128,16 @@ export function buildOperatorAdvisePrompt(input: OperatorAdvisePromptInput): str
             (element) =>
               `${
                 element.findBy === 'xpath' ? 'XPath' : element.findBy === 'text' ? 'Text' : 'CSS'
-              }: ${element.selector}`,
+              }: ${element.selector}` +
+              (typeof element.matchIndex === 'number'
+                ? ` (match #${element.matchIndex + 1} of the repeated text)`
+                : ''),
           ),
           'The user pointed at these on the page themselves: use one VERBATIM as the element',
           'parameter of the step it belongs to, and never invent another selector for the same',
-          'element. A Text pick also needs findBy "text". Where this disagrees with the page read',
-          'above, this section wins.',
+          'element. A Text pick also needs findBy "text", and when it shows a match #, set that',
+          'step\u2019s matchIndex to the shown 0-based number. Where this disagrees with the page',
+          'read above, this section wins.',
         ]),
     ...shot,
     '',

@@ -15,8 +15,15 @@
  * the built selector still matches several elements, it is pinned to the
  * chosen match (a stepper walks the match set) so the committed selector
  * resolves to exactly one element — unless the caller passed `multiple`, which
- * means the block acts on every match and keeps the broad selector. The
- * chosen selector is reported back through
+ * means the block acts on every match and keeps the broad selector. Text
+ * mode pins the same way but has no positional selector form: the field keeps
+ * the text and the pin travels as a separate `matchIndex` (0-based into the
+ * kernel's text-match order), which `targetFrom` records as the text spec's
+ * `nth`. The CSS dialect can also decorate the selector with a trailing
+ * Playwright-style `:has-text("…")` text qualifier (the "Include innerText"
+ * option), so repeated rows that share markup but differ in copy are
+ * selectable; the kernel resolves the same suffix.
+ * The chosen selector is reported back through
  * chrome.runtime.sendMessage({ type: 'picker:result', pickerId, selector }).
  *
  * In `verify` mode the picker outlines every match on the page and holds that
@@ -201,6 +208,7 @@ export const startPicker: PickerStart = async (args) => {
         : `Copied <${tag}> text (${size} chars)`,
     copyFailed: locale === 'zh' ? '复制失败，请重试' : 'Copy failed — please retry',
     selectionLimit: locale === 'zh' ? '最多同时选择 10 个元素' : 'Select up to 10 elements',
+    innerTextOption: locale === 'zh' ? 'Include innerText（按文案限定）' : 'Include innerText',
   }
 
   // --- selector builder (mirrors build-selector.ts; inlined for injection) ---
@@ -211,6 +219,7 @@ export const startPicker: PickerStart = async (args) => {
     attr: boolean
     attrNames: string[]
     nthChild: boolean
+    innerText: boolean
   }
   const opts: Opts = {
     idName: true,
@@ -219,7 +228,23 @@ export const startPicker: PickerStart = async (args) => {
     attr: false,
     attrNames: ['data-testid', 'data-test', 'name', 'type'],
     nthChild: false,
+    innerText: false,
   }
+  // Playwright-style text qualifier, inlined (mirrors the kernel's): the picker
+  // must COUNT decorated selectors correctly, and native querySelectorAll
+  // throws on the unknown pseudo, so the suffix is split and filtered in JS.
+  const HAS_TEXT_SUFFIX = /:has-text\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)$/
+  const hasTextClause = (sel: string): { base: string; needle: string } | null => {
+    const match = HAS_TEXT_SUFFIX.exec(sel)
+    if (!match || match.index === 0) return null
+    const needle = (match[1] ?? '').slice(1, -1).replace(/\\(.)/g, '$1')
+    return needle ? { base: sel.slice(0, match.index), needle } : null
+  }
+  const matchesHasText = (el: Element, needle: string): boolean =>
+    visibleTextOf(el).toLowerCase().includes(needle.toLowerCase())
+  // The picker's innerText option caps the quoted copy: long text is noise in a
+  // selector, and the kernel's recorded text specs use the same 80-char bound.
+  const MAX_HAS_TEXT_CHARS = 80
   const esc = (v: string) =>
     typeof CSS !== 'undefined' && CSS.escape
       ? CSS.escape(v)
@@ -254,6 +279,13 @@ export const startPicker: PickerStart = async (args) => {
     }
     return (opts.tagName ? tag : '') + q
   }
+  /** Quote an innerText clause; caps at MAX_HAS_TEXT_CHARS like the kernel's text specs. */
+  const decorateHasText = (sel: string, el: Element): string => {
+    if (!opts.innerText) return sel
+    const text = visibleTextOf(el).slice(0, MAX_HAS_TEXT_CHARS)
+    if (!text) return sel
+    return `${sel}:has-text("${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}")`
+  }
   // Matches of a CSS selector or XPath across all open roots, in root order —
   // shadow elements never appear in document queries, so every count and
   // uniqueness check walks the same root list.
@@ -275,7 +307,14 @@ export const startPicker: PickerStart = async (args) => {
         }
       } else {
         try {
-          root.querySelectorAll(sel).forEach((m) => out.push(m))
+          const clause = hasTextClause(sel)
+          if (clause) {
+            root.querySelectorAll(clause.base).forEach((m) => {
+              if (matchesHasText(m, clause.needle)) out.push(m)
+            })
+          } else {
+            root.querySelectorAll(sel).forEach((m) => out.push(m))
+          }
         } catch {
           /* bad selector */
         }
@@ -501,6 +540,7 @@ export const startPicker: PickerStart = async (args) => {
         <label class="pick-opt"><input type="checkbox" data-opt="className" checked> Include class name</label>
         <label class="pick-opt"><input type="checkbox" data-opt="attr"> Include attributes</label>
         <label class="pick-opt"><input type="checkbox" data-opt="nthChild"> Use nth-child</label>
+        <label class="pick-opt"><input type="checkbox" data-opt="innerText"> ${STRINGS.innerTextOption}</label>
       </details>
       <button class="pick-primary" data-act="confirm" disabled>Select Element</button>
       <div class="pick-hint" data-role="hint" style="display:none">${STRINGS.hint}</div>
@@ -548,6 +588,12 @@ export const startPicker: PickerStart = async (args) => {
    * unique selector; drives the match stepper.
    */
   let matchGroup: { base: string; members: Element[]; index: number } | null = null
+  /**
+   * Text mode's pin: the 0-based position of the aimed element inside the
+   * kernel's text-match order, committed as `matchIndex` on the result (the
+   * field itself keeps holding the text). -1 when nothing is pinned.
+   */
+  let matchIndex = -1
 
   const target = () => locked ?? hovered
 
@@ -656,22 +702,32 @@ export const startPicker: PickerStart = async (args) => {
     const dialect = findBySel.value
     const textMode = dialect === 'text'
     const xp = dialect === 'xpath'
-    const base = textMode ? visibleTextOf(el) : xp ? buildXp(el) : build(el)
+    const rawBase = textMode ? visibleTextOf(el) : xp ? buildXp(el) : build(el)
+    // The innerText decoration joins the CSS dialect only: XPath has its own
+    // text() axes and Text mode IS the text strategy.
+    const base = textMode || xp ? rawBase : decorateHasText(rawBase, el)
     const baseMatches = textMode ? matchesByText(base) : matchesOf(base, xp)
     // A `multiple` caller wants the broad selector (every match). Otherwise
     // the aim is ONE element, so pin the committed selector to the match the
     // user actually pointed at — a broad selector would act on the first
     // visible match and silently pick a different row. Text has no positional
-    // form: the field holds the text itself, and the count warns when several
-    // elements share it.
+    // form: the field keeps holding the text and the pin travels alongside as
+    // `matchIndex` (recorded as the kernel text spec's `nth`), so repeated
+    // identical texts are individually selectable.
     matchGroup = null
+    matchIndex = -1
     let nextSelector = base
     const index = baseMatches.indexOf(el)
-    if (!textMode && !multiple && baseMatches.length > 1 && index >= 0) {
-      const pinned = pinnedSelectorFor(baseMatches[index] as Element, base, index, xp)
-      if (pinned) {
+    if (!multiple && baseMatches.length > 1 && index >= 0) {
+      if (textMode) {
         matchGroup = { base, members: baseMatches, index }
-        nextSelector = pinned
+        matchIndex = index
+      } else {
+        const pinned = pinnedSelectorFor(baseMatches[index] as Element, base, index, xp)
+        if (pinned) {
+          matchGroup = { base, members: baseMatches, index }
+          nextSelector = pinned
+        }
       }
     }
     curSelector = nextSelector
@@ -690,11 +746,27 @@ export const startPicker: PickerStart = async (args) => {
   /** Move the pin within the current broad match set (wrapping). */
   function stepMatch(delta: number) {
     if (!matchGroup) return
-    const xp = findBySel.value === 'xpath'
+    const dialect = findBySel.value
+    const xp = dialect === 'xpath'
+    const textMode = dialect === 'text'
     const total = matchGroup.members.length
     const nextIndex = (matchGroup.index + delta + total) % total
     const nextEl = matchGroup.members[nextIndex]
     if (!nextEl) return
+    // Text mode: the field keeps holding the text — the pin is the index
+    // itself, committed as `matchIndex` (there is no unique CSS/XPath form of
+    // "the second element saying this").
+    if (textMode) {
+      matchGroup.index = nextIndex
+      matchIndex = nextIndex
+      locked = nextEl
+      countEl.innerHTML = STRINGS.groupCount(total, nextIndex + 1)
+      confirmBtn.disabled = false
+      renderMatchNav()
+      highlightEl(nextEl)
+      updateHint()
+      return
+    }
     const pinned = pinnedSelectorFor(nextEl, matchGroup.base, nextIndex, xp)
     // No unique form for that member: keep the broad selector and stay put
     // rather than showing a selector that means something else.
@@ -1042,6 +1114,10 @@ export const startPicker: PickerStart = async (args) => {
       selector: curSelector,
       findBy: findBySel.value,
       multiple,
+      // Text mode only: which of the repeated texts was aimed at. The block
+      // records it as the text spec's `nth`, which is what makes "one of
+      // several identical texts" selectable.
+      ...(matchIndex >= 0 && findBySel.value === 'text' ? { matchIndex } : {}),
     })
     cleanup()
   }

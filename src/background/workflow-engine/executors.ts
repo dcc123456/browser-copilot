@@ -351,12 +351,19 @@ export function targetFrom(data: Record<string, unknown>): Target {
     // Build a `text` primary and keep any other rich specs as fallbacks, so a
     // node recorded from a `findBy:'text'` call resolves straight to the leaf
     // whose rendered text equals it instead of trying the text as bogus CSS.
+    // A pinned `matchIndex` (repeated identical texts) becomes the spec's
+    // `nth`, so replay resolves the same element the picker committed on.
     const fallbacks = rich
       ? [rich.primary, ...rich.fallbacks].filter(
           (spec) => !(spec.how === 'text' && spec.value === selector),
         )
       : []
-    return { primary: { how: 'text', value: selector }, fallbacks }
+    const pinned = data['matchIndex']
+    const primary: TargetSpec = { how: 'text', value: selector }
+    // typeof-guarded: the editor clears the pin by writing null, and
+    // `Number(null)` is 0, which would silently pin the first match.
+    if (typeof pinned === 'number' && Number.isInteger(pinned) && pinned >= 0) primary.nth = pinned
+    return { primary, fallbacks }
   }
   if (data['findBy'] === 'xpath') {
     const fallbacks = rich ? [rich.primary, ...rich.fallbacks] : []
@@ -510,7 +517,30 @@ function readTextsInPage(
   useTextContent: boolean,
   includeTags: boolean,
 ): string[] {
-  const nodes = selector ? Array.from(document.querySelectorAll(selector)) : []
+  // Native querySelectorAll throws on Playwright-style `:has-text("…")`
+  // suffixes (the picker's "Include innerText" option), so split the clause off
+  // and filter by rendered text instead — case-insensitive substring, matching
+  // the kernel's css strategy and Playwright's own semantics. No closure: this
+  // is injected top-level.
+  let nodes: Element[] = []
+  if (selector) {
+    const hasText = /:has-text\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)$/.exec(selector)
+    if (hasText && hasText.index > 0) {
+      const base = selector.slice(0, hasText.index)
+      const needle = (hasText[1] ?? '').slice(1, -1).replace(/\\(.)/g, '$1').toLowerCase()
+      nodes = Array.from(document.querySelectorAll(base)).filter((el) =>
+        ((el as HTMLElement).innerText || (el as HTMLElement).textContent || '')
+          .toLowerCase()
+          .includes(needle),
+      )
+    } else {
+      try {
+        nodes = Array.from(document.querySelectorAll(selector))
+      } catch {
+        nodes = []
+      }
+    }
+  }
   if (nodes.length === 0) return []
   const picked = multiple ? nodes : nodes.slice(0, 1)
   return picked.map((node) => {
@@ -526,7 +556,21 @@ function readTextsInPage(
 
 /** Top-level injected function for `read-page`'s HTML mode. No closure. */
 function readHtmlInPage(selector: string): string {
-  const el = selector ? document.querySelector(selector) : document.documentElement
+  if (!selector) return document.documentElement.outerHTML
+  // Same `:has-text` fallback as the text read: native querySelector throws on
+  // the Playwright-style suffix, so split and filter (first match is the read).
+  const hasText = /:has-text\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)$/.exec(selector)
+  if (hasText && hasText.index > 0) {
+    const base = selector.slice(0, hasText.index)
+    const needle = (hasText[1] ?? '').slice(1, -1).replace(/\\(.)/g, '$1').toLowerCase()
+    const el = Array.from(document.querySelectorAll(base)).find((candidate) =>
+      ((candidate as HTMLElement).innerText || (candidate as HTMLElement).textContent || '')
+        .toLowerCase()
+        .includes(needle),
+    )
+    return el ? el.outerHTML : ''
+  }
+  const el = document.querySelector(selector)
   return el ? el.outerHTML : ''
 }
 
